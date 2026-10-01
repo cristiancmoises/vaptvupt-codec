@@ -1725,8 +1725,11 @@ static void est_huff_lengths(const uint32_t freq[NSYM], uint8_t len[NSYM]) {
         len[s] = 0;
         if (freq[s]) leaf_sym[n++] = s;
     }
-    if (n == 0) return;
-    if (n == 1) { len[leaf_sym[0]] = 1; return; }
+    /* Make the multi-symbol lower bound explicit for range analysis. */
+    if (n < 2) {
+        if (n == 1) len[leaf_sym[0]] = 1;
+        return;
+    }
 
     /* Leaves sorted ascending by freq (insertion sort, n ≤ 256). */
     for (int i = 1; i < n; i++) {
