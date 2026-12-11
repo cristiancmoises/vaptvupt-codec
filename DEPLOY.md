@@ -1,8 +1,13 @@
 # VaptVupt Codec — Release Procedure
 
-Current release: v2.65.12. Copyright 2026 Cristian Cezar Moisés. First-party
+Current published release: v2.65.13. Copyright 2026 Cristian Cezar Moisés. First-party
 work is Apache-2.0; the XXH64-derived file remains BSD-2-Clause. See `LICENSE`
 and `NOTICE`.
+
+The [published v2.65.13 release](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13) already has a signed tag,
+source and Linux x86-64 CLI archives, a signed SHA-256 manifest, a release
+public key, and two benchmark CSVs. Updating documentation does not require
+rebuilding those assets or moving the tag.
 
 New release packages use `.zupt`. Existing `.tar.gz` assets from older
 releases remain published and must not be deleted, replaced, or retagged.
@@ -22,7 +27,8 @@ make amalg-verify
 make scalar-test
 ```
 
-Confirm that the current version markers are 2.65.12. Older numbers in
+For a new release, set `version` to the intended version without the leading
+`v` and set `tag="v${version}"`. Confirm the version markers match. Older numbers in
 `CHANGELOG.md` and explicitly historical benchmark sections must remain.
 
 ## 2. Sign the commit and tag
@@ -32,10 +38,10 @@ add a DCO `Signed-off-by` trailer unless the maintainer is deliberately making
 that certification.
 
 ```sh
-git commit -S -m "docs: release VaptVupt Codec 2.65.12"
+git commit -S -m "release: VaptVupt Codec ${version}"
 git verify-commit HEAD
-git tag -s -a v2.65.12 -m "VaptVupt Codec v2.65.12"
-git verify-tag v2.65.12
+git tag -s -a "$tag" -m "VaptVupt Codec $tag"
+git verify-tag "$tag"
 ```
 
 ## 3. Build and verify the `.zupt` package
@@ -46,13 +52,13 @@ setting:
 
 ```sh
 release_tmp=$(mktemp -d)
-git archive --format=tar --prefix=vaptvupt-codec-2.65.12/ v2.65.12 |
+git archive --format=tar --prefix="vaptvupt-codec-${version}/" "$tag" |
   tar -xf - -C "$release_tmp"
-zupt compress --vv -l 9 vaptvupt-codec-2.65.12.zupt \
-  "$release_tmp/vaptvupt-codec-2.65.12"
-zupt test vaptvupt-codec-2.65.12.zupt
-zupt list vaptvupt-codec-2.65.12.zupt
-sha256sum vaptvupt-codec-2.65.12.zupt > SHA256SUMS
+zupt compress --vv -l 9 vaptvupt-codec-${version}-source.zupt \
+  "$release_tmp/vaptvupt-codec-${version}"
+zupt test vaptvupt-codec-${version}-source.zupt
+zupt list vaptvupt-codec-${version}-source.zupt
+sha256sum vaptvupt-codec-${version}-source.zupt > SHA256SUMS
 ```
 
 Extract into another empty directory, compare its paths and SHA-256 hashes with
@@ -66,23 +72,24 @@ prompt text, private reports, or unrelated files.
 Users extract the package with:
 
 ```sh
-zupt test vaptvupt-codec-2.65.12.zupt
-zupt extract -o ./vaptvupt-codec-2.65.12 \
-  vaptvupt-codec-2.65.12.zupt
+zupt test vaptvupt-codec-${version}-source.zupt
+zupt extract -o ./vaptvupt-codec-${version} \
+  vaptvupt-codec-${version}-source.zupt
 ```
 
 This package is a Zupt archive container, not a single raw VaptVupt frame.
 
 ## 4. Publish without rewriting history
 
-Push `HEAD` to `v260-master` and push `v2.65.12` explicitly to Codeberg,
-GitHub, git.securityops.co, and git.securityops.com.br. Never use `--force` or
-`--mirror`. Verify that each branch and peeled tag resolve to the same commit.
+For a new release, push the signed tag explicitly and fast-forward the
+release branch on the intended forges. Never use `--force` or `--mirror`.
+Verify that each peeled tag resolves to the signed release commit. A branch
+may later carry documentation fixes; do not move the published tag.
 
-Create one release record at each forge and upload only:
-
-- `vaptvupt-codec-2.65.12.zupt`
-- `SHA256SUMS`
+Publish the release with the verified source archive, `SHA256SUMS`, and its
+detached signature. Include a binary archive only for a platform actually
+built and tested for that release. If included, the release public key and
+benchmark evidence do not substitute for verifying the asset signatures.
 
 Forge-generated source snapshots may still appear in the interface; they are
 not manually uploaded package assets. Release notes must identify the signed

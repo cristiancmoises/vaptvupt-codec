@@ -206,24 +206,29 @@ usada. Não é um build de kernel nem uma aprovação dos limites de stack.
 
 ## Pacote do release
 
-Novos releases são distribuídos como `vaptvupt-codec-<versão>.zupt`. O pacote
-de fontes é criado a partir da tag assinada, usando o backend VaptVupt do Zupt
-no nível máximo de compressão. Os arquivos `.tar.gz` de releases antigos
-continuam disponíveis e não são renomeados nem removidos.
+A [release v2.65.13](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13) oferece dois pacotes Zupt sem criptografia:
+
+- `vaptvupt-codec-2.65.13-source.zupt`: código-fonte da tag Git assinada.
+- `vaptvupt-codec-2.65.13-linux-x86_64.zupt`: CLI escalar estática para Linux x86-64.
+
+Valide `SHA256SUMS.asc` com a chave da release, depois de conferir a impressão
+digital da chave por uma fonte confiável, e compare o arquivo baixado com
+sua entrada em `SHA256SUMS`. Esta versão não traz binários para Windows, BSD
+ou ARM. Os arquivos `.tar.gz` de releases anteriores permanecem intactos.
 
 Com Zupt 5.2.9 ou mais recente, inspecione, valide e extraia o pacote assim:
 
 ```sh
-zupt list vaptvupt-codec-2.65.13.zupt
-zupt test vaptvupt-codec-2.65.13.zupt
+zupt list vaptvupt-codec-2.65.13-source.zupt
+zupt test vaptvupt-codec-2.65.13-source.zupt
 zupt extract -o ./vaptvupt-codec-2.65.13 \
-  vaptvupt-codec-2.65.13.zupt
+  vaptvupt-codec-2.65.13-source.zupt
 ```
 
 O comando equivalente para criar o pacote com compressão máxima é:
 
 ```sh
-zupt compress --vv -l 9 vaptvupt-codec-2.65.13.zupt \
+zupt compress --vv -l 9 vaptvupt-codec-2.65.13-source.zupt \
   vaptvupt-codec-2.65.13/
 ```
 

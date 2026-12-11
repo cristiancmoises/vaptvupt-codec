@@ -369,24 +369,29 @@ Fedora: `dnf install gcc make`. The build uses only the C standard library.
 
 ## Release package
 
-New releases are distributed as `vaptvupt-codec-<version>.zupt` archives.
-They are source packages created from the signed tag with Zupt's VaptVupt
-backend at maximum compression. Existing `.tar.gz` assets from older releases
-remain available and are not renamed or removed.
+The [v2.65.13 release](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13) provides two unencrypted Zupt archives:
+
+- `vaptvupt-codec-2.65.13-source.zupt`: source from the signed Git tag.
+- `vaptvupt-codec-2.65.13-linux-x86_64.zupt`: static scalar Linux x86-64 CLI.
+
+Verify `SHA256SUMS.asc` against the published release key after checking its
+fingerprint independently, then check the downloaded archive against its
+entry in `SHA256SUMS`. No Windows, BSD, or ARM binary is supplied in this
+release. Existing `.tar.gz` assets from older releases remain unchanged.
 
 With Zupt 5.2.9 or later, inspect, verify, and extract a package as follows:
 
 ```sh
-zupt list vaptvupt-codec-2.65.13.zupt
-zupt test vaptvupt-codec-2.65.13.zupt
+zupt list vaptvupt-codec-2.65.13-source.zupt
+zupt test vaptvupt-codec-2.65.13-source.zupt
 zupt extract -o ./vaptvupt-codec-2.65.13 \
-  vaptvupt-codec-2.65.13.zupt
+  vaptvupt-codec-2.65.13-source.zupt
 ```
 
 For maintainers, maximum compression is selected explicitly:
 
 ```sh
-zupt compress --vv -l 9 vaptvupt-codec-2.65.13.zupt \
+zupt compress --vv -l 9 vaptvupt-codec-2.65.13-source.zupt \
   vaptvupt-codec-2.65.13/
 ```
 

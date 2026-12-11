@@ -273,9 +273,10 @@ e [envio de patches](https://docs.kernel.org/process/submitting-patches.html).
 
 Veja [SECURITY.md](SECURITY.md) para o threat model completo e
 [INTEGRATION.md](INTEGRATION.md) para recomendações de AEAD, streaming e
-multi-thread. O artefato de distribuição atual é
-`vaptvupt-codec-2.65.13.zupt`, criado a partir da tag assinada com
-`zupt compress --vv -l 9`. Valide com `zupt test`, confira `SHA256SUMS` e
-extraia com `zupt extract -o DIRETÓRIO ARQUIVO.zupt`. O pacote não é
-criptografado e não deve conter material interno. Arquivos `.tar.gz` de
-releases antigos permanecem publicados, sem alteração.
+multi-thread. A [release v2.65.13](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13) oferece
+`vaptvupt-codec-2.65.13-source.zupt` (fonte da tag assinada) e
+`vaptvupt-codec-2.65.13-linux-x86_64.zupt` (CLI escalar estática). Os dois
+contêineres Zupt foram empacotados sem criptografia, com `--vv -l 9`.
+Valide a assinatura de `SHA256SUMS`, confira o hash do pacote, execute
+`zupt test` e extraia com `zupt extract -o DIRETÓRIO ARQUIVO.zupt`. Os
+arquivos `.tar.gz` de releases antigas permanecem inalterados.

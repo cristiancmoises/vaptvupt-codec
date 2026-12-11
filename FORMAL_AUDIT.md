@@ -16,6 +16,14 @@ This document is the formal audit reference for VaptVupt. It specifies what has 
 
 It is intentionally specific about what is **not** verified, to support honest risk assessment.
 
+## v2.65.13 evidence boundary
+
+The [v2.65.13 release notes](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13) and [changelog](CHANGELOG.md)
+record the dynamic checks on the small-input encoder change: allocation
+limits, frame-byte comparisons, cross-version decoding and bounded fuzzing.
+These results do not extend the formal proof scope or certify kernel use.
+The audit history below retains its original versions and bounds.
+
 ## v2.65.12 delta-validation scope
 
 v2.65.12 changes licensing and release packaging only. It does not change the
