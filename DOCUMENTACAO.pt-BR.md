@@ -29,6 +29,25 @@ desalinhadas. Para os vetores fixos do pacote, execute
 `cargo test --offline --manifest-path rust/xxh64/Cargo.toml`. O codec
 e o checksum incremental da API C continuam usando a implementação em C.
 
+## Blocos FAST independentes em Rust
+
+Para decodificar uma página FAST independente em Rust, o pacote
+[`vaptvupt-plain-tokens`](rust/plain-tokens) recebe os tokens de um
+único bloco tipo 1 da versão 1 com distâncias little-endian de 16 bits.
+Passe os bytes **após** o campo de três bytes que informa o tamanho da
+carga e uma fatia de saída com o tamanho descomprimido declarado, até
+65.536 bytes. `decode_plain_tokens(payload, output)` retorna `Ok(())`
+quando consome os tokens e preenche a saída exatamente. Em caso de erro,
+descarte a saída, que pode estar parcialmente preenchida. Cabe ao chamador
+validar cabeçalhos, limites do bloco e checksum. Para RAW, pode emprestar
+uma fatia do próprio quadro. Os demais modos e o streaming usam a API C.
+
+Execute `make rust-tokens-test` para testar com e sem otimização.
+Com uma CLI 2.65.13 confiável, execute
+`make rust-token-parity BASELINE_CODEC=/caminho/vaptvupt-2.65.13`.
+O teste usa os dois codificadores C, os dois decodificadores C e o leitor
+Rust com páginas de 4, 16 e 64 KiB, com e sem checksum.
+
 ## Entradas independentes pequenas
 
 Até 4096 bytes, os três modos inicializam somente as posições de hash

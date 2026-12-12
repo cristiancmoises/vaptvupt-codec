@@ -24,9 +24,9 @@ buffers, oversized frames and partial thread startup have new regression
 tests. See [integration limits](INTEGRATION.md), [page measurements](bench/COMPARISON.md)
 and the [verification scope](FORMAL_AUDIT.md).
 
-Rust applications can use the [allocation-free XXH64 checksum](rust/xxh64)
-to compute the checksum used in a frame footer. The encoder, decoder and
-C API still build with the project's C toolchain.
+Rust applications can [decode plain-token FAST pages](rust/plain-tokens)
+and [compute the XXH64 frame checksum](rust/xxh64) without allocating
+memory. The C library and CLI still build with the project's C toolchain.
 
 The new [page helper](include/vv_page.h) is available under GPL-2.0-only
 or Apache-2.0. [COPYING.page](COPYING.page) explains the scope of the

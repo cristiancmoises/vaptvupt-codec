@@ -46,6 +46,24 @@ the crate's fixed vectors separately, use
 `cargo test --offline --manifest-path rust/xxh64/Cargo.toml`. The codec
 and its C streaming checksum continue to use the C implementation.
 
+### Independent FAST token blocks from Rust
+
+For a Rust consumer decoding an independent FAST page, the
+[`vaptvupt-plain-tokens` crate](rust/plain-tokens) accepts the token bytes
+of a single version-1 type-1 block with 16-bit little-endian distances.
+Pass the payload **after** its three-byte size field and a mutable slice
+of the exact declared output length (up to 65536 bytes).
+`decode_plain_tokens(payload, output)` returns `Ok(())` after consuming
+the entire payload and filling the output exactly. Discard the output on error because
+it may already contain decoded bytes. The caller validates frame headers,
+block boundaries and the optional checksum. For RAW blocks the caller can
+borrow the payload directly. The C API handles other modes and streaming.
+
+Run `make rust-tokens-test` for debug and optimized tests. Given a trusted
+2.65.13 CLI, `make rust-token-parity BASELINE_CODEC=/path/to/vaptvupt-2.65.13`
+checks both C encoders, both C decoders and the Rust reader. The additional
+cases use 4, 16 and 64 KiB pages with checksums on and off.
+
 ### Small independent one-shot inputs
 
 All three modes initialize only reachable hash roots through 4096 bytes.

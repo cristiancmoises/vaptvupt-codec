@@ -4,6 +4,8 @@
 /build/
 /rust/xxh64/target/
 /rust/xxh64/Cargo.lock
+/rust/plain-tokens/target/
+/rust/plain-tokens/Cargo.lock
 *.o
 *.orig
 *.gcda

@@ -158,7 +158,21 @@ $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN): $(CORE_HEADERS)
 
 all: $(TARGET)
 
-.PHONY: rust-checksum-test bench-rust-checksum
+.PHONY: rust-checksum-test rust-tokens-test rust-token-parity bench-rust-checksum
+rust-tokens-test:
+	@mkdir -p "$(RUST_BUILD)"
+	$(RUSTC) --edition=2021 -D warnings --test rust/plain-tokens/src/lib.rs -o "$(RUST_BUILD)/test_tokens"
+	"$(RUST_BUILD)/test_tokens"
+	$(RUSTC) --edition=2021 -D warnings -C opt-level=3 --test rust/plain-tokens/src/lib.rs -o "$(RUST_BUILD)/test_tokens_opt"
+	"$(RUST_BUILD)/test_tokens_opt"
+
+rust-token-parity: $(TARGET)
+	@test -n "$(BASELINE_CODEC)" || { echo "Set BASELINE_CODEC to the trusted 2.65.13 CLI path" >&2; exit 1; }
+	@mkdir -p "$(RUST_BUILD)"
+	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_plain_tokens --crate-type rlib rust/plain-tokens/src/lib.rs -o "$(RUST_BUILD)/libvaptvupt_plain_tokens.rlib"
+	$(RUSTC) --edition=2021 -D warnings -O tests/rust_token_compat.rs --extern "vaptvupt_plain_tokens=$(RUST_BUILD)/libvaptvupt_plain_tokens.rlib" -o "$(RUST_BUILD)/check_token_fixture"
+	python3 tests/version_parity.py "$(BASELINE_CODEC)" ./$(TARGET) --rust-tokens "$(RUST_BUILD)/check_token_fixture"
+
 rust-checksum-test:
 	CC="$(CC)" RUSTC="$(RUSTC)" python3 tests/rust_xxh64_parity.py
 

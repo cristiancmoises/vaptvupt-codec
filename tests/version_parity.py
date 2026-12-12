@@ -30,7 +30,7 @@ def transform(binary: Path, source: Path, target: Path, *options: str) -> bytes:
     return target.read_bytes()
 
 
-def compare(old: Path, new: Path) -> None:
+def compare(old: Path, new: Path, rust_tokens=None) -> None:
     check_build(old, "2.65.13")
     check_build(new, "2.65.14")
     sizes = (0, 1, 4, 5, 255, 1024, 4095, 4096, 4097, 16384, 65535, 65536, 65537)
@@ -59,7 +59,17 @@ def compare(old: Path, new: Path) -> None:
         ("raw-cutoff", counter, range(131068, 131074), (boundary,)),
         *((name, data, sizes, profiles) for name, data in inputs.items()),
     ]
+    if rust_tokens is not None:
+        # Both encoders must actually select one plain-token block here.
+        # The original input is the byte oracle independently of either decoder.
+        page_profile = ("-m", "fast", "-w", "16")
+        for name, period in (("overlap", b"abc"), ("literal", bytes(range(251))),
+                             ("long-distance", hashlib.shake_256(b"page-prefix").digest(1021))):
+            page = (period * (65536 // len(period) + 1))[:65536]
+            series.append(("rust-" + name, page, (4096, 16384, 65536),
+                           (page_profile, (*page_profile, "--fast"))))
     cases = 0
+    rust_cases = 0
     for label, data, lengths, modes in series:
         for size in lengths:
             original = data[:size]
@@ -74,6 +84,9 @@ def compare(old: Path, new: Path) -> None:
                     for writer, binary in enumerate((old, new)):
                         frame = root / f"{writer}.vv"
                         frames.append(transform(binary, source, frame, "-c", *options))
+                        if label.startswith("rust-"):
+                            subprocess.run([rust_tokens, frame, source], check=True, timeout=20)
+                            rust_cases += 1
                         for reader, decoder in enumerate((old, new)):
                             target = root / f"decoded-{writer}-{reader}"
                             if transform(decoder, frame, target, "-d") != original:
@@ -84,11 +97,17 @@ def compare(old: Path, new: Path) -> None:
                         raise RuntimeError(("frame mismatch", label, size, options))
                     cases += 1
     print(f"PASS: {cases} identical frame pairs, {cases * 4} decoder checks")
+    if rust_tokens is not None:
+        if rust_cases != 36:
+            raise RuntimeError(f"expected 36 Rust decodes, ran {rust_cases}")
+        print(f"PASS: {rust_cases} Rust token decodes from both C encoders")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("old", type=Path, help="trusted 2.65.13 CLI")
     parser.add_argument("new", type=Path, help="2.65.14 CLI under test")
+    parser.add_argument("--rust-tokens", type=Path, help="optional trusted Rust token test executable")
     arguments = parser.parse_args()
-    compare(arguments.old.resolve(strict=True), arguments.new.resolve(strict=True))
+    compare(arguments.old.resolve(strict=True), arguments.new.resolve(strict=True),
+            arguments.rust_tokens.resolve(strict=True) if arguments.rust_tokens else None)

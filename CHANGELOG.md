@@ -4,6 +4,10 @@ All notable changes to VaptVupt are documented in this file.
 
 ## 2.65.14 — In development
 
+- Decode independent v1 FAST plain-token blocks in Rust into caller-owned
+  output up to 64 KiB, with explicit two-byte distances. Cross-version
+  checks exercise the Rust reader with frames from both C CLI versions.
+
 - Add an optional `no_std` Rust implementation of one-shot XXH64 for
   Rust consumers. Frame footers use seed zero.
 
