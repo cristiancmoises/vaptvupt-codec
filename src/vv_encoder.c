@@ -1675,20 +1675,28 @@ static size_t compress_block(const uint8_t *src, size_t start_pos, size_t block_
             if (m->accel) {
                 uint32_t step = 1 + (((uint32_t)failures * m->accel) >> 6);
                 if (mode >= VV_MODE_BALANCED && step > 8) step = 8;
-                pos += step < (uint32_t)(end - pos) ? (int32_t)step : end - pos;
+                /* A stride is at most 2^26. Add in unsigned space so
+                 * the last probe can cross the signed position limit. */
+                uint32_t next = (uint32_t)pos + step;
                 failures++;
                 /* Early RAW bail: 128 KB into the block with zero
                  * matches means this block is going raw anyway (csz
                  * would exceed braw). Returning 0 makes the caller
                  * emit a RAW block without paying for the rest of the
                  * parse or the literal memcpys. */
-                if (nmatch == 0 && pos - (int32_t)start_pos >= (1 << 17))
+                if (nmatch == 0 && next - (uint32_t)start_pos >= (1u << 17))
                     return 0;
+                if (next >= (uint32_t)end) break;
+                pos = (int32_t)next;
             } else {
                 pos++;
             }
         }
     }
+
+    /* A literal-only FAST page is always stored raw. Avoid copying the
+     * entire input to scratch just to discard the token stream. */
+    if (m->table16 && nmatch == 0) return 0;
 
     /* ─── Trailing literals ─── */
     {

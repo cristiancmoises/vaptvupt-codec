@@ -49,13 +49,23 @@ def compare(old: Path, new: Path) -> None:
         ("-m", "balanced", "--format-v2"),
         ("-m", "extreme"),
     )
+    # Unique four-byte windows keep the v1 matcher on its skip path.
+    # The last stride can reach the RAW cutoff just past the input end.
+    counter = b"".join(
+        bytes((255, i % 64, i // 64 % 64, i // 4096)) for i in range(32769)
+    )
+    boundary = ("-m", "balanced", "-w", "16", "--no-rep")
+    series = [
+        ("raw-cutoff", counter, range(131068, 131074), (boundary,)),
+        *((name, data, sizes, profiles) for name, data in inputs.items()),
+    ]
     cases = 0
-    for label, data in inputs.items():
-        for size in sizes:
+    for label, data, lengths, modes in series:
+        for size in lengths:
             original = data[:size]
             if len(original) != size:
                 raise ValueError(f"short fixture {label} at {size}")
-            for options in profiles:
+            for options in modes:
                 with tempfile.TemporaryDirectory(prefix="vv-parity-") as directory:
                     root = Path(directory)
                     source = root / "input"
