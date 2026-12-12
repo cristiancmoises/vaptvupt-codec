@@ -58,6 +58,14 @@ O fluxo de compatibilidade Rust executa essas verificações e
 Para reproduzir a comparação, compile essa revisão com `make SIMD=0` em
 uma árvore separada e informe o executável em `BASELINE_CODEC` na versão atual.
 
+Em x86-64 GNU/Linux, Rust 1.80.0 passou nos oito testes de tokens com e sem
+otimização, em 12.306 comparações de checksum com C por nível de otimização
+e em 36 decodificações de tokens dos dois codificadores C em 12/12/2026.
+A comparação de quadros verificou 219 pares idênticos e 876 decodificações C.
+Os oito testes do leitor de páginas em espaço de usuário do VaptVupt Linux
+também passaram com esse compilador. Os resultados cobrem o perfil de
+páginas testado.
+
 ## Entradas independentes pequenas
 
 Até 4096 bytes, os três modos inicializam somente as posições de hash

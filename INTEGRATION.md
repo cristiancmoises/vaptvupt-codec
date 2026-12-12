@@ -74,6 +74,13 @@ with Rust 1.80.0 and stable. It builds the 2.65.13 reference CLI from commit
 build that revision with `make SIMD=0` in a separate checkout and pass the
 resulting executable as `BASELINE_CODEC` to the current build.
 
+On x86-64 GNU/Linux, Rust 1.80.0 passed the eight token tests in debug and
+optimized builds, 12,306 checksum comparisons with C at each optimization
+level, and 36 token decodes from the two C encoders on 2026-12-12.
+The frame comparison checked 219 identical pairs and 876 C decodes.
+The independent page reader's eight userspace tests also passed with this
+compiler in VaptVupt Linux. These results cover the tested page profile.
+
 ### Small independent one-shot inputs
 
 All three modes initialize only reachable hash roots through 4096 bytes.
