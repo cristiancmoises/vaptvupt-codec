@@ -64,6 +64,12 @@ Run `make rust-tokens-test` for debug and optimized tests. Given a trusted
 checks both C encoders, both C decoders and the Rust reader. The additional
 cases use 4, 16 and 64 KiB pages with checksums on and off.
 
+The Rust compatibility workflow runs these checks and `make rust-checksum-test`
+with Rust 1.80.0 and stable. It builds the 2.65.13 reference CLI from commit
+`455ab7b63e668348d184e8a96e2b0c2c734b0562`. To reproduce the comparison,
+build that revision with `make SIMD=0` in a separate checkout and pass the
+resulting executable as `BASELINE_CODEC` to the current build.
+
 ### Small independent one-shot inputs
 
 All three modes initialize only reachable hash roots through 4096 bytes.

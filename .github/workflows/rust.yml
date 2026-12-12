@@ -1,0 +1,43 @@
+name: Rust compatibility
+
+on:
+  push:
+    branches: [main, master, v260-master, '[0-9]*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: Rust ${{ matrix.toolchain }} and C frame parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ['1.80.0', stable]
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+    steps:
+      - name: Check out codec
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check out the 2.65.13 reference
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 455ab7b63e668348d184e8a96e2b0c2c734b0562
+          path: baseline
+          persist-credentials: false
+      - name: Select Rust compiler
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc --version --verbose
+      - name: Build reference CLI
+        run: make -C baseline -j2 SIMD=0
+      - name: Check Rust checksum and token decoding
+        run: make rust-checksum-test rust-tokens-test
+      - name: Compare old and new frames and decoders
+        run: make SIMD=0 rust-token-parity BASELINE_CODEC="$GITHUB_WORKSPACE/baseline/vaptvupt"

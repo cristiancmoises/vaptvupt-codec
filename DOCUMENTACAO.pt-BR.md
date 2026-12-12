@@ -48,6 +48,12 @@ Com uma CLI 2.65.13 confiável, execute
 O teste usa os dois codificadores C, os dois decodificadores C e o leitor
 Rust com páginas de 4, 16 e 64 KiB, com e sem checksum.
 
+O fluxo de compatibilidade Rust executa essas verificações e
+`make rust-checksum-test` com Rust 1.80.0 e estável. A CLI de referência
+2.65.13 vem do commit `455ab7b63e668348d184e8a96e2b0c2c734b0562`.
+Para reproduzir a comparação, compile essa revisão com `make SIMD=0` em
+uma árvore separada e informe o executável em `BASELINE_CODEC` na versão atual.
+
 ## Entradas independentes pequenas
 
 Até 4096 bytes, os três modos inicializam somente as posições de hash
