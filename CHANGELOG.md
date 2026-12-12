@@ -2,6 +2,27 @@
 
 All notable changes to VaptVupt are documented in this file.
 
+## 2.65.14 — In development
+
+- Reuse the FAST position map across independent pages. The encoder
+  reserves a new range before each parse and clears the map before reuse
+  of a range. The frame grammar and 18-bit hash mapping are unchanged.
+- Limit the combined FAST map and chain to 640 KiB for single inputs up
+  to 64 KiB. Clear temporary token storage on short-output errors.
+- Skip the temporary literal copy when a FAST page contains no matches.
+  Preserve the 2.65.13 block choice when a stride reaches the 128 KiB
+  cutoff beyond the final input byte.
+- Return zero for an unrepresentable compression bound. Reject oversized
+  single frames before filtering and check the sum of parallel results
+  before copying them to the output.
+- Process queued chunks on the caller when a worker cannot start. If
+  mutex initialization fails, encode the chunks sequentially.
+- Add tests for map rollover, allocation ceilings, scratch cleanup,
+  partial thread startup and compatibility with the 2.65.13 CLI.
+- Offer the page range helper under GPL-2.0-only or Apache-2.0. See
+  [COPYING.page](COPYING.page) for the additional permission covering
+  specified contributions and its limits.
+
 ## v2.65.13 — Bound small-input matcher preparation in all modes
 
 - Extend reachable-root initialization and input-sized match chains to

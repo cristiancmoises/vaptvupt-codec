@@ -8,7 +8,8 @@ threat-model boundary. Numbers here point to measured data, not headline
 claims — see `bench/COMPARISON.md` for the page-sized one-shot API harness,
 paired encoder measurements, and separately labeled historical CLI/corpus data.
 
-Release alignment: **v2.65.13**. The wire layout is unchanged from v2.65.10;
+Development tree **2.65.14**, last published release **2.65.13**.
+The wire layout is unchanged from v2.65.10;
 valid encoded streams remain compatible. Malformed token extensions, offsets
 beyond the declared window, invalid ANS normalization and truncated Huffman
 bitstreams are rejected. Changing the streaming encoder's `format_v2` through
@@ -21,7 +22,8 @@ capacity and match history before forming their lookahead pointer, and
 `vv_xxh64(NULL, 0, ...)` is accepted without null-pointer arithmetic.
 
 Copyright 2026 Cristian Cezar Moisés. First-party code and documentation use
-Apache-2.0; the XXH64-derived implementation retains BSD-2-Clause attribution
+Apache-2.0 with an additional option for [page code](COPYING.page).
+The XXH64-derived implementation retains BSD-2-Clause attribution
 in `NOTICE`. Zupt is a separate userspace consumer, not a former name for this
 library or an interchangeable checkout of the broader VaptVupt application. A
 kernel adaptation belongs in vaptvupt-linux; Zupt does not require a kernel
@@ -29,15 +31,20 @@ module to keep working.
 
 ### Small independent one-shot inputs
 
-In v2.65.13, all three encoder modes use reachable-root initialization for
-inputs through 4096 bytes. The primary hash map remains 1 MiB; only its
-reachable roots are initialized, and the circular match chain is bounded to
-the next power of two covering the input. Extreme's no-history first-block
-prepass follows the same rule. Window flags, offset width, public API, and
-frame grammar remain unchanged. Streaming retains its full-history matcher;
-this change does not make balanced/extreme allocation-neutral or suitable
-for a kernel stack. A regression test exercises 432 combinations under a
-1 MiB maximum *individual* allocation, not a 1 MiB total-memory limit.
+All three modes initialize only reachable hash roots through 4096 bytes.
+For independent FAST inputs up to 64 KiB, the 512 KiB map and 16-bit
+chain share one allocation. The chain has at most one slot per byte of
+the declared window and rounds the input length up to a power of two.
+The largest combined request is 640 KiB. Token storage is separate.
+Balanced, extreme and streaming matchers retain 32-bit positions.
+
+Check both the bound and the encoder result. A zero return from
+`vv_compress_bound` or `vvz_compress_bound` means the size would overflow.
+One-shot calls reject input above `VV_MAX_ONESHOT_SIZE` with
+`VV_ERR_OVERFLOW` before filtering. For longer streams, feed chunks to
+the streaming API or use `vv_compress_mt` with smaller independent frames.
+If thread creation fails, the caller drains the queue and joins only
+workers that started. If mutex initialization fails, chunks run sequentially.
 
 ---
 
@@ -218,14 +225,14 @@ the corresponding one-shot encoder's bytes, not merely produce another
 decodable representation. Its size and alignment queries are not fixed ABI
 constants; existing public structures and entry points remain unchanged.
 
-The context stores roots and chain links as unsigned 16-bit positions. Every
-insert needs at least four bytes within the independent 64 KiB input, leaving
-65535 available as the empty sentinel. The full 18-bit hash mapping, candidate
-order and matching rules are unchanged. The primary map occupies 512 KiB;
-ordinary one-shot and streaming matchers retain their 32-bit storage.
-Roots are cleared sparsely below 4 KiB, densely for an exact 4 KiB input, and
-dense clearing already applies above that boundary. This reset choice changes
-setup cost only; it does not change format or candidate decisions.
+Each page of length `n >= 4` reserves `n - 3` consecutive positive
+16-bit position codes before parsing. Zero denotes an empty root.
+Subtracting the page base turns older positions negative, so lookup
+discards them before reading any input. A full map clear occurs on the
+first reservation and before the range would wrap. This allows 16 pages
+of 4 KiB between clears, four of 16 KiB or one of 64 KiB. Account for
+these periodic costs when measuring tail latency. Inputs under four
+bytes have no positions. The full 18-bit hash and match order are unchanged.
 Workspace also contains metadata, an input-bounded power-of-two chain, and
 token scratch. Neither this API nor
 the scalar gate is a freestanding kernel library: the shared translation
@@ -270,10 +277,12 @@ and `verification/README.md`.
 
 ## Linux kernel readiness
 
-v2.65.13 is not ready for upstream kernel inclusion. Apache-2.0-only does not
-by itself provide the GPL-2.0-only-compatible rights required for code imported
-into Linux. A compatible additional grant needs authorization from all
-relevant rights holders. See the
+The standalone position helper in `include/vv_page.h` offers
+`GPL-2.0-only OR Apache-2.0`. [COPYING.page](COPYING.page) specifies the
+additional rights offered for the five historical files. The initial
+import already contained those files. Verify pre-import contributions
+before distributing a kernel port. Neither the combined library nor
+the userspace tests establish eligibility of a complete backend. See the
 [kernel licensing rules](https://docs.kernel.org/process/license-rules.html).
 
 The implementation still depends on libc and dynamic allocation. Heap and

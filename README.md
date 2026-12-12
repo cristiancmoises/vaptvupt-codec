@@ -10,31 +10,40 @@ byte-identical output and sanitizer-clean corrupt-input handling. The C decoder
 remains canonical for the full legacy H/A/I/C entropy surface; Python retains
 limited A-tag coverage, while JavaScript intentionally omits legacy tags.
 
-Version 2.65.13. Copyright 2026 Cristian Cezar Moisés. The first-party codec
+Stable release **2.65.13** · Development **2.65.14**.
+
+Copyright 2026 Cristian Cezar Moisés. The first-party codec
 library, CLI, tests, and documentation are licensed under Apache-2.0. The
 XXH64-derived implementation retains its BSD-2-Clause notice; see `NOTICE`.
 
-## Where it stands
+## Changes under test
 
-v2.65.13 extends small-input matcher setup to balanced and extreme encoding.
-Independent inputs up to 4 KiB initialize only reachable hash roots and use
-input-sized match chains; extreme's first-block prepass uses the same setup.
-The public API and encoded bytes are unchanged in the executed compatibility
-matrix. The first-party Apache-2.0 and XXH64-derived BSD-2-Clause licenses
-introduced in v2.65.12 remain unchanged. It retains the v2.65.11 work that
-reduced fast-mode setup while preserving the full hash mapping,
-added caller-owned workspaces for Huffman/ANS literal decoding, and provided an
-explicitly scalar build. Fast mode ignores
-`format_v2`, because its plain tokens require a minimum match length of four;
-the previous combination could produce corrupt output. Frame footer capacity,
-checksum tails, decoder spans, and both AVX2 prefetch histories are checked
-before advancing or forming the corresponding pointers; `vv_xxh64(NULL, 0,
-...)` is also defined. Valid encoded bytes remain unchanged. These are
-userspace improvements, not a claim to replace LZ4/Zstd or to be ready for
-Linux kernel inclusion. The [integration guide](INTEGRATION.md#linux-kernel-readiness)
-records the licensing, memory, portability, and validation work still needed.
+FAST reuses its position map across independent pages and bounds the
+one-shot map and chain to 640 KiB for inputs up to 64 KiB. Short output
+buffers, oversized frames and partial thread startup have new regression
+tests. See [integration limits](INTEGRATION.md), [page measurements](bench/COMPARISON.md)
+and the [verification scope](FORMAL_AUDIT.md).
 
-### Current one-shot comparison (v2.65.13, measured 2026-09-30)
+The new [page helper](include/vv_page.h) is available under GPL-2.0-only
+or Apache-2.0. [COPYING.page](COPYING.page) explains the scope of the
+additional permission. [Kernel integration](INTEGRATION.md#linux-kernel-readiness)
+still requires provenance review and a tested backend.
+
+### Reused contexts on 4 KiB text (2.65.14 development, 2026-12-12)
+
+| Codec | Mean bytes | Encode MB/s | Decode MB/s |
+|---|---:|---:|---:|
+| VaptVupt FAST | 1419.0 | 198.6 | 2370.4 |
+| LZ4 | 1664.1 | 744.4 | 3197.9 |
+| Zstd level 1 | 828.5 | 230.1 | 733.3 |
+| Zstd level 3 | 781.9 | 272.1 | 970.0 |
+
+FAST took 26.8% less time per encode than 2.65.13 in this synthetic
+test. LZ4 encoded fastest and Zstd level 3 produced the smallest frames.
+VaptVupt used the scalar build. All checksums were off. LZ4 used raw
+blocks. See [all page sizes and test conditions](bench/COMPARISON.md).
+
+### Released one-shot comparison (v2.65.13, measured 2026-09-30)
 
 The retained `bench/bench_pages.c` harness measured synthetic 4 KiB text in a
 process pinned to CPU 4 on an i7-13700HX, Linux 7.2.8, GCC 14.3.0 `-O3 -flto`.
@@ -562,6 +571,11 @@ suites. Neither command is a kernel build or a kernel stack-budget approval;
 the ordinary scalar build may still use compiler-generated vector operations
 or the system C library's implementations.
 
+On Linux, `make small-alloc-test mt-failure-test` checks allocation limits,
+temporary buffer cleanup and worker startup failures. To compare trusted
+builds, run `python3 tests/version_parity.py /path/to/2.65.13/vaptvupt ./vaptvupt`.
+The test compares 201 frame pairs and runs both decoders on each output.
+
 `make test` runs:
 
 - 26 C test binaries (roundtrip, Huffman, tANS, streaming, edge cases, adversarial
@@ -659,4 +673,5 @@ The first-party source and documentation are licensed under the Apache License,
 Version 2.0. See [LICENSE](LICENSE). `src/vv_xxh64.c` is derived from xxHash and
 remains under BSD-2-Clause; its attribution and terms are preserved in
 [NOTICE](NOTICE). Files with a different SPDX identifier remain under the
-license stated in that file. "In Code We Trust."
+license stated in that file. See [COPYING.page](COPYING.page) for the
+additional GPL-2.0-only option for specified contributions.

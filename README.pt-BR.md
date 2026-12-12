@@ -2,7 +2,9 @@
 
 Codec de compressão LZ + tANS em C11, sem dependências de runtime de terceiros, com
 formato aberto e decodificadores de referência em Python e JavaScript que
-reproduzem byte a byte a saída atual/padrão do encoder. Versão **2.65.13**.
+reproduzem byte a byte a saída padrão do codificador.
+
+Versão estável **2.65.13** · Em desenvolvimento **2.65.14**.
 
 Copyright 2026 Cristian Cezar Moisés. O codec, a CLI, os testes e a
 documentação de autoria própria são licenciados sob Apache-2.0. A implementação
@@ -11,27 +13,41 @@ derivada de XXH64 preserva a licença BSD-2-Clause; consulte `NOTICE`.
 Leia também a [documentação técnica em português](DOCUMENTACAO.pt-BR.md) e a
 [documentação normativa em inglês](FORMAT.md). **[English README](README.md)**.
 
-## Situação atual
+## Mudanças em teste
 
-O v2.65.13 estende a inicialização para entradas pequenas aos modos balanced
-e extreme. Entradas independentes de até 4 KiB inicializam somente as raízes
-hash alcançáveis e usam chains proporcionais à entrada; o prepass do primeiro
-bloco extreme usa a mesma preparação. A API e os bytes codificados não mudaram
-na matriz de compatibilidade executada. As licenças Apache-2.0 de autoria
-própria e BSD-2-Clause derivada de XXH64, adotadas no v2.65.12, permanecem.
-Ele preserva o trabalho do v2.65.11, que reduziu a inicialização do modo fast,
-manteve o mapeamento hash completo, ofereceu workspaces do chamador para
-decodificação literal Huffman/ANS e incluiu uma compilação explicitamente
-escalar. Fast ignora `format_v2`: seus tokens simples exigem matches
-mínimos de quatro bytes, e a combinação anterior podia gerar saída corrompida.
-Capacidade do footer, caudas do checksum, spans do decoder e os dois históricos
-de prefetch AVX2 são validados antes de avançar ou formar os ponteiros;
-`vv_xxh64(NULL, 0, ...)` também é definido. Os bytes válidos codificados não
-mudam. São melhorias de userspace, não evidência de substituição geral de LZ4/Zstd
-nem de prontidão para o kernel Linux. Os bloqueios de licença, memória e
-validação estão na [documentação técnica](DOCUMENTACAO.pt-BR.md#prontidão-para-o-kernel-linux).
+O modo FAST reutiliza o mapa de posições sem compartilhar o histórico entre
+páginas. Em chamadas individuais de até 64 KiB, o mapa e a cadeia ocupam
+juntos até 640 KiB. Novos testes cobrem saídas pequenas, tamanhos excessivos
+e falhas na criação das threads. Consulte os [limites de integração](DOCUMENTACAO.pt-BR.md),
+as [medições](bench/COMPARISON.md) e o [escopo da verificação](FORMAL_AUDIT.md).
 
-### Comparação one-shot atual (v2.65.13, medida em 30/09/2026)
+O novo [cabeçalho de páginas](include/vv_page.h) permite escolher entre
+GPL-2.0-only e Apache-2.0. [COPYING.page](COPYING.page) detalha o alcance
+da autorização. A [integração ao kernel](DOCUMENTACAO.pt-BR.md#prontidão-para-o-kernel-linux)
+ainda requer a revisão da procedência do código e um backend testado.
+
+No Linux, `make small-alloc-test mt-failure-test` verifica limites de alocação,
+limpeza dos dados temporários e falhas na criação das threads. Para comparar
+compilações confiáveis, execute
+`python3 tests/version_parity.py /caminho/2.65.13/vaptvupt ./vaptvupt`.
+O teste compara 201 pares de quadros e lê cada saída com as duas versões.
+
+### Contextos reutilizados com texto de 4 KiB (2.65.14 em desenvolvimento, 12/12/2026)
+
+| Codec | Média em bytes | Compressão em MB/s | Descompressão em MB/s |
+|---|---:|---:|---:|
+| VaptVupt FAST | 1419,0 | 198,6 | 2370,4 |
+| LZ4 | 1664,1 | 744,4 | 3197,9 |
+| Zstd nível 1 | 828,5 | 230,1 | 733,3 |
+| Zstd nível 3 | 781,9 | 272,1 | 970,0 |
+
+Neste teste sintético, o FAST levou 26,8% menos tempo para comprimir
+que na versão 2.65.13. O LZ4 comprimiu mais rápido e o Zstd nível 3 gerou
+os menores arquivos. Usamos o VaptVupt escalar, o LZ4 em blocos sem
+cabeçalho e todos os codecs sem checksum. Consulte os [resultados por
+tamanho de página e as condições do teste](bench/COMPARISON.md).
+
+### Comparação da versão publicada (v2.65.13, medida em 30/09/2026)
 
 O harness `bench/bench_pages.c` mediu texto sintético de 4 KiB em um processo
 fixado na CPU 4: i7-13700HX, Linux 7.2.8, GCC 14.3.0 `-O3 -flto` e
@@ -304,3 +320,5 @@ O código e a documentação de autoria própria são licenciados sob Apache-2.0
 consulte `LICENSE`. `src/vv_xxh64.c` deriva do xxHash e permanece sob
 BSD-2-Clause, com atribuição e termos preservados em `NOTICE`. Arquivos com
 outro identificador SPDX permanecem sob a licença indicada neles.
+Consulte [COPYING.page](COPYING.page) para a opção GPL-2.0-only sobre
+as contribuições indicadas.

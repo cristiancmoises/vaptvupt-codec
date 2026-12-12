@@ -1,26 +1,31 @@
 # Documentação técnica VaptVupt (pt-BR)
 
-Versão sincronizada com o release **2.65.13**. Este guia resume integração,
+Versão em desenvolvimento **2.65.14**. A última publicação é a **2.65.13**.
+Este guia resume integração,
 formato e limites de segurança em português; os documentos em inglês
 [FORMAT.md](FORMAT.md), [SECURITY.md](SECURITY.md) e [INTEGRATION.md](INTEGRATION.md)
 são as referências normativas completas. **[README em português](README.pt-BR.md)**
 · **[English README](README.md)**.
 
 Copyright 2026 Cristian Cezar Moisés. O material de autoria própria usa
-Apache-2.0. O arquivo derivado de XXH64 mantém BSD-2-Clause; consulte
+Apache-2.0, com a opção adicional descrita em [COPYING.page](COPYING.page).
+O arquivo derivado de XXH64 mantém BSD-2-Clause. Consulte
 `LICENSE` e `NOTICE`.
 
-## Entradas independentes pequenas no v2.65.13
+## Entradas independentes pequenas
 
-Os três modos one-shot agora inicializam somente as raízes hash alcançáveis
-em entradas de até 4096 bytes. O mapa principal ainda ocupa 1 MiB; a chain
-circular usa a próxima potência de dois suficiente para a entrada. O prepass
-do primeiro bloco extreme, sem histórico anterior, segue a mesma regra.
-Janela anunciada, largura dos offsets, API e gramática dos frames não mudam.
-Streaming mantém o matcher completo com histórico. Balanced/extreme ainda
-alocam memória; isso não constitui uma adaptação ao kernel. O teste de
-regressão cobre 432 combinações com limite de 1 MiB por alocação individual,
-não de 1 MiB para a memória total.
+Até 4096 bytes, os três modos inicializam somente as posições de hash
+alcançáveis. Para entradas independentes de até 64 KiB, o modo FAST usa
+512 KiB para o mapa e até 128 KiB para a cadeia de posições. A mesma
+alocação contém as duas estruturas. Os tokens usam memória separada.
+Balanced, extreme e streaming mantêm posições de 32 bits.
+
+Se `vv_compress_bound` ou `vvz_compress_bound` devolver zero, o tamanho
+calculado excede `SIZE_MAX`. Uma chamada individual com entrada acima de
+`VV_MAX_ONESHOT_SIZE` retorna `VV_ERR_OVERFLOW` antes dos filtros.
+Para arquivos maiores, use streaming ou divida os dados em quadros com
+`vv_compress_mt`. Se a criação de uma thread falhar, a thread chamadora
+processa os blocos pendentes. Se o mutex falhar, o processamento é sequencial.
 
 ## Limite de segurança
 
@@ -216,15 +221,13 @@ opções; exige modo FAST e rejeita BCJ, filtro automático e opções nulas.
 Cada compressão reinicia o histórico e os offsets repetidos, sem alocação
 interna. A saída precisa comportar `vv_compress_bound(src_len)` bytes.
 
-O mapa e os elos usam posições de 16 bits. A última posição inserível precisa
-de pelo menos quatro bytes da entrada; por isso 65535 representa uma entrada
-vazia sem perder posições válidas. O mapa conserva os 18 bits do hash e ocupa
-512 KiB. As APIs one-shot e streaming continuam usando posições de 32 bits.
-O formato e as decisões de matches são preservados; testes comparam a saída
-byte a byte com o encoder one-shot, incluindo referências acima de 32 KiB.
-As raízes são limpas de forma esparsa abaixo de 4 KiB, de forma densa em uma
-entrada de exatamente 4 KiB e já eram densas acima desse limite. Essa escolha
-altera somente o custo de reset, sem mudar formato ou decisões de candidatos.
+Cada página com `n >= 4` bytes reserva `n - 3` posições positivas de 16 bits.
+Zero marca uma posição vazia. Ao subtrair a base atual, as referências
+anteriores ficam negativas e são descartadas antes da leitura. O mapa de
+512 KiB é limpo na primeira reserva e quando falta espaço para a próxima.
+Cabem 16 páginas de 4 KiB, quatro de 16 KiB ou uma de 64 KiB por ciclo.
+Essa limpeza periódica importa para a latência das chamadas mais lentas.
+Entradas menores que quatro bytes dispensam a reserva.
 
 O tamanho retornado inclui metadados, mapa, cadeia e scratch. Consulte sempre
 as funções de tamanho e alinhamento, pois esses valores não são constantes de
@@ -234,11 +237,12 @@ e limites estão em [INTEGRATION.md](INTEGRATION.md#caller-owned-fast-contexts-d
 
 ## Prontidão para o kernel Linux
 
-O v2.65.13 não está pronto para inclusão upstream. O projeto agora usa
-Apache-2.0 para o material de autoria própria, mas Apache-2.0-only não fornece
-por si só uma licença compatível com a árvore GPL-2.0-only do Linux. Uma
-eventual licença adicional compatível exige autorização de quem detém todos os
-direitos necessários. Consulte as
+O novo arquivo `include/vv_page.h` permite escolher entre GPL-2.0-only e
+Apache-2.0. [COPYING.page](COPYING.page) delimita a autorização sobre as
+contribuições de Cristian Cezar Moisés em outros cinco arquivos. Como a
+primeira importação já continha esse código, ainda é preciso verificar
+os direitos anteriores à importação antes de distribuir uma adaptação.
+O pacote completo continua fora do escopo dessa autorização. Consulte as
 [regras de licença do kernel](https://docs.kernel.org/process/license-rules.html).
 
 Também faltam a substituição das dependências de libc/alocação, limites

@@ -6,6 +6,91 @@ machine noted below; none is aspirational. Where VaptVupt loses, the table
 says so. This document exists to keep the project honest about where it
 stands, per the project's "honesty over hype" rule.
 
+## 2.65.14 development measurements (2026-12-12)
+
+The change from 2.65.13 is most visible when an application reuses a FAST
+context for independent pages. With 4 KiB text, median batch time fell from
+28.16 to 20.63 µs per encode. The corresponding one-shot times were 34.51 and
+32.41 µs. Context reuse amortizes the position-map clear over 16 pages at
+4 KiB. At 64 KiB every page still needs a clear.
+
+### 4 KiB synthetic pages, reusable contexts
+
+Each row reports mean encoded bytes, decimal MB/s of original input and
+individual encode latency in µs. FAST and Zstd include frames with checksums
+off. LZ4 uses raw blocks with external state. Reset is included in each
+encode. Setup and the first call are timed separately.
+
+| Input | Codec | Bytes | Encode MB/s | Decode MB/s | p50 µs | p99 µs |
+|---|---|---:|---:|---:|---:|---:|
+| Text | FAST | 1419.0 | 198.6 | 2370.4 | 21.69 | 54.41 |
+| Text | LZ4 | 1664.1 | 744.4 | 3197.9 | 5.67 | 6.44 |
+| Text | Zstd 1 | 828.5 | 230.1 | 733.3 | 18.88 | 26.60 |
+| Text | Zstd 3 | 781.9 | 272.1 | 970.0 | 15.32 | 23.00 |
+| Records | FAST | 2191.9 | 199.8 | 3828.0 | 21.82 | 35.68 |
+| Records | LZ4 | 2164.3 | 958.7 | 13148.5 | 4.21 | 4.76 |
+| Records | Zstd 1 | 1758.8 | 315.1 | 2884.8 | 13.79 | 21.41 |
+| Repeating | FAST | 88.0 | 4653.2 | 7126.2 | 0.49 | 9.26 |
+| Repeating | LZ4 | 69.0 | 13318.5 | 7010.0 | 0.30 | 0.46 |
+| Repeating | Zstd 1 | 62.0 | 2476.3 | 5809.1 | 1.46 | 1.60 |
+| Random | FAST | 4116.0 | 896.3 | 96551.4 | 3.98 | 16.40 |
+| Random | LZ4 | 4114.0 | 3393.9 | 84650.8 | 1.26 | 1.54 |
+| Random | Zstd 1 | 4106.0 | 1197.2 | 82335.0 | 3.51 | 5.63 |
+
+LZ4 encoded faster on all four inputs. Zstd level 1 produced smaller outputs
+than FAST on all four. FAST decoded text faster than both Zstd levels and
+encoded repeating data faster than Zstd level 1. All eight random pages
+expanded with each codec. Decoding these pages mostly measures warm copies.
+Zero and same-filled controls are excluded because a consumer can bypass them.
+
+For 4 KiB text, FAST setup took 55 ns at the median and the first encode
+took 28.24 µs. With XXH64 enabled, mean size rose to 1431 bytes and decode
+throughput was 2073.5 MB/s. The caller-owned contexts for 4, 16 and 64 KiB
+required 537800, 574712 and 722361 bytes on this build, before allocator
+overhead. These measurements exclude kernel allocation and reclaim costs.
+
+### FAST encode latency change from 2.65.13
+
+Percentages compare the two pooled batch medians. Negative values mean less
+time per page. Input fingerprints and per-page sizes matched in every pair.
+
+| Page | Text | Records | Repeating | Random |
+|---|---:|---:|---:|---:|
+| 4 KiB | −26.8% | −22.5% | −88.2% | −57.3% |
+| 16 KiB | −8.3% | +2.3% | −67.9% | −33.8% |
+| 64 KiB | −6.2% | +0.4% | −3.9% | −9.3% |
+
+An earlier implementation at `4abc806` regressed by 13.6% in a five-pair
+check on 64 KiB random data. After preserving the last stride and skipping
+the temporary literal copy on unmatched FAST pages, that check measured
+−1.9% (range −21.3% to +3.8%). The 16 KiB records result changed sign
+in the repeat (−6.0%). Treat these differences as inconclusive. All five
+pairs improved on 4 KiB text and random data (medians −29.2% and −53.8%).
+
+### Reproduction
+
+Build each revision separately with GCC 14.3.0. Revision `04d7d98` was
+compared with the 2.65.13 sources at `be4135f` (documentation changes only
+since `455ab7b`). The host ran Linux 7.3.7 x86-64 on a Core i7-13700HX.
+CPU 2 was shared with normal system activity. The VaptVupt build disabled
+explicit SIMD and LTO. Installed LZ4 1.10.0 and Zstd 1.5.7 kept their
+library optimizations. LZO-RLE and kernel runtime were not measured.
+
+```sh
+gcc -O3 -std=c11 -D_POSIX_C_SOURCE=199309L -DVV_DISABLE_SIMD=1 -Iinclude \
+    bench/bench_page_profile.c src/vaptvupt_api.c src/vv_*.c -llz4 -lzstd -o profile
+taskset -c 2 ./profile --size 4096 --pages 8 --samples 101 --batch-samples 5 --min-batch-ms 2
+```
+
+Repeat at 16384 and 65536 bytes. For each size, run old/new, new/old,
+then old/new. The harness uses CLOCK_MONOTONIC and eight primed synthetic
+pages per fixture. Throughput uses the median of 15 amortized batch times.
+The p50 and p99 columns use nearest ranks across 303 single calls including
+dispatch and timer overhead. For the five-pair check alternate run order,
+select `--codec vv-context-c0 --fixture random` (or `text` or `records`),
+use 301 samples and seven batches of at least 5 ms, and take the median
+of the five paired percentage changes.
+
 ## v2.65.13 one-shot and small-input measurements (2026-09-30)
 
 Canonical baseline: v2.65.12, `649f98bc904b85caaf428ab9afd0448544b58e3d`.

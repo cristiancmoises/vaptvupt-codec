@@ -1,11 +1,37 @@
 # VaptVupt Formal Audit Document
 
-**Document version**: 1.5
-**Codebase audit scope**: v2.65.12 release delta (regression/dynamic validation)
-**Formal evidence baseline**: inherited historical results, with original
-versions and bounds recorded below; no full formal-tool rerun for v2.65.12
-**License**: Apache-2.0 for first-party work; BSD-2-Clause for the XXH64-derived file
-**Intended deployment**: Embedded codec library inside the VaptVupt secure backup tool, plus general-purpose use as a zstd/lz4 alternative
+## Page range checks in 2.65.14
+
+On 2026-12-12, Frama-C 29.0 WP with runtime error checks reported
+15/15 goals for `vv_page_begin` in [include/vv_page.h](include/vv_page.h).
+The summary lists 10 Qed results, 3 Z3 4.12.2 results, one termination
+result and one unreachable goal. The input is the actual header copied
+verbatim to a C file. With Z3 configured in Why3, run from the source root
+
+```sh
+work=$(mktemp -d)
+cp include/vv_page.h "$work/page.c"
+cmp include/vv_page.h "$work/page.c"
+frama-c -wp -wp-rte -wp-fct vv_page_begin -wp-par 1 -wp-prover qed,z3 "$work/page.c"
+```
+
+Check the reported goal count and prover status. The process exit code
+alone does not establish that every obligation was discharged.
+
+For a valid, initialized counter, lengths outside 4..65536 leave it
+unchanged and return zero. Valid lengths reserve a positive range whose
+last position fits 16 bits. If the range fits at the current nonzero
+counter, it starts there. The caller must still clear the map when the
+base is one and reject stale references before indexing. These caller
+obligations, the encoder as a whole and kernel behavior remain outside
+the proof. The FAST workspace tests exercise all 65,533 eligible lengths
+at the initial, exact-fit and first-overflow counters.
+
+## Earlier verification results
+
+The historical results below retain their original versions, assumptions
+and bounds. Licensing details are in [NOTICE](NOTICE) and
+[COPYING.page](COPYING.page).
 
 This document is the formal audit reference for VaptVupt. It specifies what has been verified, by which mechanism, against what threat model, with what limits. It is intended to satisfy the due-diligence requirements of:
 
