@@ -5,6 +5,9 @@ The first-party source and documentation are licensed under the Apache
 License, Version 2.0. See LICENSE. Files carrying a different SPDX identifier
 remain under the license stated in that file.
 
+COPYING.page describes an additional GPL-2.0-only option for specified
+page codec contributions. The Apache-2.0 option remains available.
+
 The XXH64 implementation in src/vv_xxh64.c is derived from xxHash:
 
 xxHash Library

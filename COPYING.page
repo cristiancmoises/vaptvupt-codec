@@ -1,0 +1,27 @@
+VaptVupt page codec licensing
+Copyright 2026 Cristian Cezar Moisés
+
+Beginning with version 2.65.14, Cristian Cezar Moisés offers the portions
+of the files listed below for which he holds the licensing rights under
+either the GNU General Public License, version 2 only, or the Apache
+License, version 2.0, at the recipient's option.
+
+    include/vv_page.h
+    include/vaptvupt.h
+    include/vv_platform.h
+    src/vv_encoder.c
+    src/vv_decoder.c
+    src/vv_simd.c
+
+The license texts are in LICENSES/GPL-2.0-only.txt and LICENSE.
+
+The new page helper in include/vv_page.h carries this choice in its
+SPDX identifier. The other five files retain their existing Apache-2.0
+notices. This additional grant covers only the rights identified above.
+It neither changes third-party terms nor establishes the authorship of
+material predating the project's recorded history.
+
+No other file is covered by this grant. In particular, the XXH64-derived
+implementation in src/vv_xxh64.c retains its BSD-2-Clause terms in NOTICE.
+The combined userspace library and generated amalgamation are not offered
+as a whole under GPL-2.0-only.
