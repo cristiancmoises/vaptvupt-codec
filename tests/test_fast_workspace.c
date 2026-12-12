@@ -213,7 +213,12 @@ static int init_tests(void) {
     CHECK(vv_fast_context_size(SIZE_MAX) == 0);
     /* Resource ceilings, not fixed layout or ABI sizes. Allow metadata to
      * evolve without silently restoring the full-width page matcher. */
+#if VV_SMALL_FAST_CONTEXT
+    CHECK(vv_fast_context_size(4096) < 144u * 1024u);
+    CHECK(vv_fast_context_size(4097) > vv_fast_context_size(4096));
+#else
     CHECK(vv_fast_context_size(4096) < 600u * 1024u);
+#endif
     CHECK(vv_fast_context_size(PAGE_MAX) < 750u * 1024u);
     static const size_t maxima[] = {1, 4096, 16384, PAGE_MAX};
     size_t previous_size = 0;
@@ -438,6 +443,58 @@ static int high_position_tests(void) {
     return 1;
 }
 
+static int small_hash_tests(void) {
+    /* These five-byte prefixes hash to 91008..91015. A table that drops
+     * the three suffix bits loses matches at depth one. */
+    static const uint8_t keys[8][5] = {
+        {0x76, 0xbc, 0x70, 0xb4, 0x44},
+        {0xaf, 0xb3, 0x5b, 0x39, 0x65},
+        {0x02, 0x43, 0x24, 0xf1, 0x43},
+        {0x50, 0x6c, 0x15, 0x1e, 0x25},
+        {0x3a, 0xc6, 0x29, 0x52, 0x2d},
+        {0x0b, 0xa7, 0xa4, 0x57, 0x29},
+        {0xb2, 0x67, 0x0a, 0x5c, 0x52},
+        {0xdf, 0xae, 0xbc, 0xf5, 0x05},
+    };
+    const size_t maxima[] = {4096, 4097};
+    for (size_t m = 0; m < sizeof(maxima) / sizeof(maxima[0]); m++) {
+        size_t maximum = maxima[m], bound = vv_compress_bound(maximum);
+        guarded_t storage, output, reference, decoded;
+        uint8_t src[4097];
+        CHECK(guarded_alloc(&storage, vv_fast_context_size(maximum),
+                            vv_fast_context_alignment()));
+        CHECK(guarded_alloc(&output, bound, 1));
+        CHECK(guarded_alloc(&reference, bound, 1));
+        CHECK(guarded_alloc(&decoded, maximum, 1));
+        vv_options_t opts;
+        fast_options(&opts, 10, 2);  /* depth one, no repeat-offset probes */
+        vv_fast_context_t *ctx = NULL;
+        CHECK(vv_fast_context_init(storage.data, storage.cap, maximum,
+                                   &opts, &ctx) == VV_OK);
+        /* Sixteen full pages nearly exhaust the 16-bit position range.
+         * Mix short and long calls across the reset with different keys. */
+        const size_t tail[] = {4, 47, 3, maximum, 63, maximum};
+        for (size_t step = 0; step < 16 + sizeof(tail) / sizeof(tail[0]); step++) {
+            size_t n = step < 16 ? maximum : tail[step - 16];
+            snprintf(test_case, sizeof(test_case), "shared hash prefix max=%zu step=%zu",
+                     maximum, step);
+            make_input(src, n, 0);
+            for (size_t i = 0; i + 8 <= n; i += 8)
+                memcpy(src + i, keys[(i / 8 + step) % 8], sizeof(keys[0]));
+            CHECK(parity(ctx, &opts, src, n, &output, &reference, &decoded));
+            if (n == maximum)
+                CHECK(vv_bh_type(vv_read32(output.data + sizeof(vv_frame_header_t)))
+                      == VV_BLOCK_COMPRESSED);
+            CHECK(guarded_ok(&storage));
+        }
+        free(storage.allocation);
+        free(output.allocation);
+        free(reference.allocation);
+        free(decoded.allocation);
+    }
+    return 1;
+}
+
 static int compression_tests(void) {
     guarded_t source, output, reference, decoded;
     size_t frame_cap = vv_compress_bound(PAGE_MAX);
@@ -540,8 +597,8 @@ static int compression_tests(void) {
 }
 
 int main(void) {
-    if (!hook_tests() || !page_range_tests() || !init_tests() || !compression_tests() ||
-        !high_position_tests()) return 1;
+    if (!hook_tests() || !page_range_tests() || !init_tests() || !small_hash_tests() ||
+        !compression_tests() || !high_position_tests()) return 1;
     printf("FAST context tests: %u checks, %u legacy byte-parity cases passed",
            checks, parity_cases);
 #ifdef VV_TEST_ALLOC_WRAP

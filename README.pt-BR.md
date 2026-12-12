@@ -47,6 +47,10 @@ os menores arquivos. Usamos o VaptVupt escalar, o LZ4 em blocos sem
 cabeçalho e todos os codecs sem checksum. Consulte os [resultados por
 tamanho de página e as condições do teste](bench/COMPARISON.md).
 
+A compilação [com contexto menor](DOCUMENTACAO.pt-BR.md) reduz a memória
+em aplicações que mantêm vários contextos de 4 KiB. Consulte as
+[medições de memória e latência](bench/COMPARISON.md).
+
 ### Comparação da versão publicada (v2.65.13, medida em 30/09/2026)
 
 O harness `bench/bench_pages.c` mediu texto sintético de 4 KiB em um processo

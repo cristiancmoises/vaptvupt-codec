@@ -40,6 +40,12 @@ endif
 # scalar-test checks the core with general-purpose registers only.
 ARCH := $(shell uname -m)
 SIMD ?= 1
+SMALL_FAST_CONTEXT ?= 0
+ifeq ($(SMALL_FAST_CONTEXT),1)
+override CFLAGS += -DVV_SMALL_FAST_CONTEXT=1
+else ifneq ($(SMALL_FAST_CONTEXT),0)
+$(error SMALL_FAST_CONTEXT must be 0 or 1)
+endif
 ifneq ($(SIMD),0)
 ifneq ($(SIMD),1)
 $(error SIMD must be 0 or 1)
@@ -149,6 +155,11 @@ $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN): $(CORE_HEADERS)
 .PHONY: all clean test python-test fuzz fuzz-libfuzzer test-fuzz fuzz-clean bench-update speed-update speed-baseline speed-profile run_roundtrip run_huffman bench check-debug perf pgo
 
 all: $(TARGET)
+
+.PHONY: compact-context-test
+compact-context-test: $(TEST24_SRC) $(CORE_HEADERS)
+	$(CC) $(CFLAGS) -DVV_DISABLE_SIMD=1 -DVV_SMALL_FAST_CONTEXT=1 $(ENTROPY_TEST_FLAGS) $(TEST24_SRC) $(LDFLAGS) $(ENTROPY_TEST_LDFLAGS) -o test_compact_context
+	./test_compact_context
 
 .PHONY: small-alloc-test
 small-alloc-test: tests/test_small_encoder_alloc.c $(CORE_SRC) $(CORE_HEADERS)
@@ -381,6 +392,7 @@ test: $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_B
 	./$(TEST24_BIN)
 	./$(TEST25_BIN)
 	./$(TEST26_BIN)
+	$(MAKE) compact-context-test
 ifeq ($(shell uname -s),Linux)
 	$(MAKE) small-alloc-test
 	$(MAKE) mt-failure-test
@@ -637,6 +649,7 @@ bench: $(TARGET)
 	fi
 
 clean:
+	rm -f test_compact_context
 	rm -f test_small_encoder_alloc
 	rm -f test_mt_failure
 	rm -f $(TARGET) $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN) $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN) *.vv *.zupt *.orig

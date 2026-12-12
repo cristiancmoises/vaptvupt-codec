@@ -67,6 +67,35 @@ the temporary literal copy on unmatched FAST pages, that check measured
 in the repeat (−6.0%). Treat these differences as inconclusive. All five
 pairs improved on 4 KiB text and random data (medians −29.2% and −53.8%).
 
+### Optional smaller FAST context
+
+For a configured maximum of 4096 bytes, the default context needs 537800
+bytes on x86-64. Building with `SMALL_FAST_CONTEXT=1` reduces that to
+144592 bytes. The compact build uses a dense map above the 4096-byte
+limit. Its extra pointer adds eight bytes to those larger contexts on
+this platform. Applications should query the size from the linked library.
+
+| Synthetic input | Dense encode µs | Compact encode µs | Dense p99 µs | Compact p99 µs |
+|---|---:|---:|---:|---:|
+| 4 KiB text | 20.62 | 31.98 | 26.76 | 42.20 |
+| 4 KiB records | 19.73 | 25.87 | 35.63 | 38.22 |
+| 4 KiB random | 4.25 | 4.75 | 11.15 | 5.36 |
+| 4 KiB repeating | 0.89 | 0.59 | 7.01 | 1.65 |
+| 16 KiB records | 78.62 | 80.67 | 122.11 | 132.21 |
+
+The smaller directory reduced reset costs on repeating pages. On 4 KiB
+text its encode time rose by 55% and on records by 31%. Select the option
+when saving memory across contexts justifies this cost on your workload.
+
+The tests used the same host and libraries as above, with GCC 14.3,
+`-O3`, scalar VaptVupt, CPU 8 and checksums off. Build the profile tool
+below twice, adding `-DVV_SMALL_FAST_CONTEXT=1` to the second build.
+Run dense/compact/compact/dense with `--codec vv-context-c0 --size 4096
+--pages 16 --samples 301 --batch-samples 5 --min-batch-ms 4`. Repeat
+at size 16384 with `--fixture records`. The encode columns give the
+median of ten calibrated batch times per build. The p99 columns come
+from 602 individual calls per build.
+
 ### Reproduction
 
 Build each revision separately with GCC 14.3.0. Revision `04d7d98` was

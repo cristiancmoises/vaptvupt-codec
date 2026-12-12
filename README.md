@@ -43,6 +43,10 @@ test. LZ4 encoded fastest and Zstd level 3 produced the smallest frames.
 VaptVupt used the scalar build. All checksums were off. LZ4 used raw
 blocks. See [all page sizes and test conditions](bench/COMPARISON.md).
 
+An [optional smaller context](INTEGRATION.md#caller-owned-fast-contexts-development-api)
+reduces storage for applications that keep many 4 KiB contexts in memory.
+See the [memory and latency measurements](bench/COMPARISON.md).
+
 ### Released one-shot comparison (v2.65.13, measured 2026-09-30)
 
 The retained `bench/bench_pages.c` harness measured synthetic 4 KiB text in a

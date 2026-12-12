@@ -223,11 +223,24 @@ interna. A saída precisa comportar `vv_compress_bound(src_len)` bytes.
 
 Cada página com `n >= 4` bytes reserva `n - 3` posições positivas de 16 bits.
 Zero marca uma posição vazia. Ao subtrair a base atual, as referências
-anteriores ficam negativas e são descartadas antes da leitura. O mapa de
+anteriores ficam negativas e são descartadas antes da leitura. O mapa padrão de
 512 KiB é limpo na primeira reserva e quando falta espaço para a próxima.
 Cabem 16 páginas de 4 KiB, quatro de 16 KiB ou uma de 64 KiB por ciclo.
 Essa limpeza periódica importa para a latência das chamadas mais lentas.
 Entradas menores que quatro bytes dispensam a reserva.
+
+Para processos com pouca memória, compile a biblioteca em um checkout
+novo com `make SMALL_FAST_CONTEXT=1`. Quando o limite configurado do
+contexto é de até 4096 bytes, os 15 bits superiores do hash localizam
+uma entrada no diretório. Os três restantes selecionam uma das oito
+raízes. A primeira inserção de cada grupo na página inicializa a folha.
+A busca mantém a ordem das correspondências. Consulte o tamanho e o
+alinhamento na biblioteca usada em execução. O comando
+`make compact-context-test` testa essa configuração. Consulte a
+[comparação de desempenho](bench/COMPARISON.md). Em x86-64, o contexto
+de 4 KiB passou de 537.800 para 144.592 bytes. No teste de texto, o
+tempo de compressão subiu de 20,62 para 31,98 µs. Para páginas com dados
+repetidos, caiu de 0,89 para 0,59 µs.
 
 O tamanho retornado inclui metadados, mapa, cadeia e scratch. Consulte sempre
 as funções de tamanho e alinhamento, pois esses valores não são constantes de
@@ -253,8 +266,7 @@ zram/filesystem. O gate escalar é apenas uma etapa de userspace; as regras
 para uso de registradores FP/SIMD no kernel são mais restritas, conforme a
 [API de ponto flutuante](https://docs.kernel.org/core-api/floating-point.html).
 
-O contexto FAST fornecido pelo chamador também é grande demais para ser
-apresentado como backend de zram sem novo trabalho de projeto. Ele mede 537.800
+Na configuração padrão, o contexto FAST fornecido pelo chamador mede 537.800
 bytes para o limite de entrada de 4 KiB e 722.361 bytes para 64 KiB. No zram do
 Linux v7.3-rc1 inspecionado, callbacks de hotplug criam um contexto quando cada
 CPU entra online. Todas as CPUs possíveis podem, portanto, receber um contexto
@@ -262,7 +274,9 @@ por instância do compressor, mas eles não são pré-alocados apenas porque uma
 é possível. Antes do overhead do alocador e dos buffers do próprio zram, o pior
 caso de um contexto com perfil de 4 KiB por CPU online consumiria
 aproximadamente 4,10 MiB para 8 CPUs, 32,82 MiB para 64 ou 131,30 MiB para 256.
-No perfil de 64 KiB, os valores seriam aproximadamente 5,51, 44,09 e 176,36
+Com o perfil compacto de 4 KiB, os contextos para 64 CPUs ocupariam cerca
+de 8,83 MiB antes do custo do alocador. No perfil padrão de 64 KiB,
+os valores seriam aproximadamente 5,51, 44,09 e 176,36
 MiB. Essas são projeções aritméticas dos tamanhos consultados em userspace, não
 medições de alocação no kernel; elas tornam a redução do workspace um requisito
 de entrada, não uma otimização para depois.

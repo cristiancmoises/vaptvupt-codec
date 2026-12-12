@@ -4,6 +4,10 @@ All notable changes to VaptVupt are documented in this file.
 
 ## 2.65.14 — In development
 
+- Add a build option for applications with many independent FAST contexts
+  of up to 4 KiB. A two-level position map reduces storage per context.
+  The default build retains the dense map.
+
 - Reuse the FAST position map across independent pages. The encoder
   reserves a new range before each parse and clears the map before reuse
   of a range. The frame grammar and 18-bit hash mapping are unchanged.

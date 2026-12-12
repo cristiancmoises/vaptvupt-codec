@@ -218,6 +218,16 @@ Token scratch is cleared after parsing. This is not a guarantee that every
 byte of caller storage is cleared; callers needing that policy must clear
 their entire allocation before releasing it.
 
+For memory-limited processes, build the library in a fresh checkout with
+`make SMALL_FAST_CONTEXT=1`. The option changes the internal layout of
+caller-owned contexts whose configured maximum input is at most 4096 bytes.
+The top 15 hash bits select a directory entry and the low three select
+one of eight roots. Each page initializes a leaf on its first insertion.
+Lookup and insertion take bounded work and preserve the original hash and
+match order. Continue to query the required storage size and alignment
+from the library used at runtime. Run `make compact-context-test` to test
+this configuration separately. See the [timing comparison](bench/COMPARISON.md).
+
 The output uses the existing v1 frame and RAW/plain-block grammar, without
 entropy coding, BCJ, streaming state, or dictionaries shared between inputs.
 FAST continues to ignore `format_v2`. The reuse API is intended to preserve
@@ -294,15 +304,16 @@ context restrictions beyond compiling without intrinsics; consult the
 [floating-point API](https://docs.kernel.org/core-api/floating-point.html).
 The scalar gate is a userspace portability check, not a kernel build.
 
-The current caller-owned FAST context is also too large to present as a zram
-backend without further design work. It measures 537,800 bytes for a 4 KiB
+The default caller-owned FAST context measures 537,800 bytes for a 4 KiB
 input limit and 722,361 bytes for 64 KiB. In the inspected Linux v7.3-rc1 zram
 implementation, CPU-hotplug callbacks create a runtime context when each CPU is
 brought online. All possible CPUs can therefore acquire one for each compressor
 instance, but contexts are not preallocated merely because a CPU is possible.
 Before allocator overhead or zram's own buffers, the worst case of one 4 KiB-
 profile context per online CPU would consume about 4.10 MiB for 8 CPUs, 32.82
-MiB for 64, or 131.30 MiB for 256. The 64 KiB-profile figures are about 5.51,
+MiB for 64, or 131.30 MiB for 256. At 64 CPUs the compact 4 KiB profile
+would use about 8.83 MiB before allocator overhead. The default
+64 KiB-profile figures are about 5.51,
 44.09, and 176.36 MiB. These projections are arithmetic from the queried
 userspace sizes, not measured kernel allocation results, and they make workspace
 reduction an upstream gate rather than a later tuning item.

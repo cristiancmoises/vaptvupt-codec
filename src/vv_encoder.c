@@ -248,11 +248,24 @@ static inline VV_NO_SANITIZE_INTEGER uint32_t hash3_short(const uint8_t *p) {
     return (v * 2654435761u) >> (32 - VV_HC3_BITS);
 }
 
+#ifndef VV_SMALL_FAST_CONTEXT
+#define VV_SMALL_FAST_CONTEXT 0
+#endif
+
+#if VV_SMALL_FAST_CONTEXT
+#define SMALL_PAGE_MAX 4096u
+#define PAGE_LEAF_ROOTS 8u
+typedef uint16_t page_leaf_t[PAGE_LEAF_ROOTS];
+#endif
+
 typedef struct {
     int32_t *table;        /* Primary hash5: VV_HC_SIZE entries */
     int32_t *chain;        /* Primary chain: window_size entries */
     uint16_t *table16;     /* Biased positions for independent FAST pages */
     uint16_t *chain16;
+#if VV_SMALL_FAST_CONTEXT
+    page_leaf_t *leaves16; /* For small caller-owned pages only */
+#endif
     int32_t *table4;       /* Secondary hash4: VV_HC4_SIZE entries */
     int32_t *hash4_chain;  /* Secondary chain (SEPARATE from primary) */
     int32_t *table3;       /* Tertiary hash3 (v2 only): VV_HC3_SIZE entries, NULL on v1 */
@@ -353,6 +366,9 @@ static int matcher_init_for_input(matcher_t *m, uint32_t window_log,
     m->chain = NULL;
     m->table16 = NULL;
     m->chain16 = NULL;
+#if VV_SMALL_FAST_CONTEXT
+    m->leaves16 = NULL;
+#endif
     m->table4 = NULL;
     m->hash4_chain = NULL;
     m->table3 = NULL;
@@ -467,6 +483,29 @@ static void matcher_reset(matcher_t *m) {
      * not adaptive behavior that should clear on reset. */
 }
 
+/* A small page uses the first inserted position of each hash prefix as its
+ * leaf index. A position hashes to exactly one prefix. The biased directory
+ * entry expires with the page just like a dense root. A negative insert_pos
+ * requests a read-only lookup, which can miss without creating a leaf. */
+static inline uint16_t *page_root16(const matcher_t *m, uint32_t h,
+                                    int32_t insert_pos) {
+#if VV_SMALL_FAST_CONTEXT
+    if (!m->leaves16) return &m->table16[h];
+    uint16_t *prefix = &m->table16[h / PAGE_LEAF_ROOTS];
+    int32_t leaf = (int32_t)*prefix - m->base16;
+    if (leaf < 0) {
+        if (insert_pos < 0) return NULL;
+        leaf = insert_pos;
+        *prefix = (uint16_t)(m->base16 + leaf);
+        memset(m->leaves16[leaf], 0, sizeof(page_leaf_t));
+    }
+    return &m->leaves16[leaf][h % PAGE_LEAF_ROOTS];
+#else
+    (void)insert_pos;
+    return &m->table16[h];
+#endif
+}
+
 /* SPRINT 29 (v2.50.3): _fast variant of matcher_insert for use inside
  * bulk-insert loops where the caller has already ensured pos + 5 <= end.
  * Skips both the boundary check and the hash5/hash4 dispatch, going
@@ -484,8 +523,9 @@ static inline void matcher_insert_fast(matcher_t *m, const uint8_t *data,
                                         int32_t pos) {
     uint32_t h = hash5(data + pos);
     if (m->table16) {
-        m->chain16[pos & m->chain_mask] = m->table16[h];
-        m->table16[h] = (uint16_t)(m->base16 + pos);
+        uint16_t *root = page_root16(m, h, pos);
+        m->chain16[pos & m->chain_mask] = *root;
+        *root = (uint16_t)(m->base16 + pos);
         return;
     }
     m->chain[pos & m->chain_mask] = m->table[h];
@@ -507,8 +547,9 @@ static inline void matcher_insert(matcher_t *m, const uint8_t *data,
     if (pos + 4 > end) return;
     uint32_t h = hash_safe(data + pos, end - pos);
     if (m->table16) {
-        m->chain16[pos & m->chain_mask] = m->table16[h];
-        m->table16[h] = (uint16_t)(m->base16 + pos);
+        uint16_t *root = page_root16(m, h, pos);
+        m->chain16[pos & m->chain_mask] = *root;
+        *root = (uint16_t)(m->base16 + pos);
         return;
     }
     m->chain[pos & m->chain_mask] = m->table[h];
@@ -880,7 +921,14 @@ single_probe_match(const matcher_t *m, const uint8_t *data,
 
     uint32_t h = hash_safe(data + pos, end - pos);
     int compact = m->table16 != NULL;
-    int32_t ref = compact ? (int32_t)m->table16[h] - m->base16 : m->table[h];
+    int32_t ref;
+    if (compact) {
+        const uint16_t *root = page_root16(m, h, -1);
+        if (!root) return 0;
+        ref = (int32_t)*root - m->base16;
+    } else {
+        ref = m->table[h];
+    }
 
     uint32_t pos4;
     memcpy(&pos4, data + pos, 4);
@@ -2030,10 +2078,22 @@ static uint32_t fast_chain_slots(size_t max_input) {
     return slots;
 }
 
+static size_t fast_root_slots(size_t max_input) {
+#if VV_SMALL_FAST_CONTEXT
+    if (max_input <= SMALL_PAGE_MAX) return VV_HC_SIZE / PAGE_LEAF_ROOTS;
+#else
+    (void)max_input;
+#endif
+    return VV_HC_SIZE;
+}
+
 size_t vv_fast_context_size(size_t max_input) {
     if (max_input == 0 || max_input > VV_PAGE_LIMIT) return 0;
     return sizeof(vv_fast_context_t)
-         + VV_HC_SIZE * sizeof(uint16_t)
+         + fast_root_slots(max_input) * sizeof(uint16_t)
+#if VV_SMALL_FAST_CONTEXT
+         + (max_input <= SMALL_PAGE_MAX ? max_input * sizeof(page_leaf_t) : 0)
+#endif
          + fast_chain_slots(max_input) * sizeof(uint16_t)
          + max_input + max_input / 255 + 1024;
 }
@@ -2061,7 +2121,13 @@ int vv_fast_context_init(void *storage, size_t storage_cap, size_t max_input,
     ctx->chain_slots = fast_chain_slots(max_input);
     ctx->tmp_cap = max_input + max_input / 255 + 1024;
     ctx->m.table16 = (uint16_t *)(ctx + 1);
-    ctx->m.chain16 = ctx->m.table16 + VV_HC_SIZE;
+    ctx->m.chain16 = ctx->m.table16 + fast_root_slots(max_input);
+#if VV_SMALL_FAST_CONTEXT
+    if (max_input <= SMALL_PAGE_MAX) {
+        ctx->m.leaves16 = (page_leaf_t *)(void *)ctx->m.chain16;
+        ctx->m.chain16 += max_input * PAGE_LEAF_ROOTS;
+    }
+#endif
     ctx->tmp = (uint8_t *)(ctx->m.chain16 + ctx->chain_slots);
     *out_ctx = ctx;
     return VV_OK;
@@ -2088,7 +2154,7 @@ int64_t vv_fast_context_compress(vv_fast_context_t *ctx,
      * positions. Subtracting base16 rejects older roots before dereference. */
     ctx->m.base16 = (int32_t)vv_page_begin(&ctx->next_base, (unsigned int)src_len);
     if (ctx->m.base16 == 1)
-        memset(ctx->m.table16, 0, VV_HC_SIZE * sizeof(uint16_t));
+        memset(ctx->m.table16, 0, fast_root_slots(ctx->max_input) * sizeof(uint16_t));
     matcher_prepare(&ctx->m, wlog, slots, depth, 0, NULL, 0);
     ctx->m.single_probe = 1;
     ctx->m.accel = effective_accel(opts);
