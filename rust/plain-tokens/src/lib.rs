@@ -78,14 +78,16 @@ pub fn decode_plain_tokens(mut payload: &[u8], output: &mut [u8]) -> Result<(), 
         }
         let count = token_length(&mut payload, token & 15, 4, output.len() - written)?;
         let start = written - distance;
+        let (history, remaining) = output.split_at_mut(written);
+        let target = &mut remaining[..count];
         let seed = count.min(distance);
-        output.copy_within(start..start + seed, written);
+        target[..seed].copy_from_slice(&history[start..start + seed]);
         // The seed spans a whole period for overlapping matches. Double the
         // initialized prefix until the match is complete.
         let mut copied = seed;
         while copied < count {
             let chunk = copied.min(count - copied);
-            output.copy_within(written..written + chunk, written + copied);
+            target.copy_within(..chunk, copied);
             copied += chunk;
         }
         written += count;

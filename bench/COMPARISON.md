@@ -141,6 +141,42 @@ Run `taskset -c 2 make -s bench-rust-checksum` to emit one raw CSV run.
 The benchmark checks digest equality before timing. It measures only
 the checksum, excluding compression, frame validation and allocation.
 
+### Independent FAST token decoding in C and Rust
+
+Each cell gives median nanoseconds per decoded byte, in C / Rust order.
+Both decoders received the same bare token stream and had to reproduce the
+original bytes before timing. The source pages contain the first 4, 16 or
+64 KiB of `src/vv_encoder.c` at `aaceb49`. The 2.65.13 and development
+encoders produced identical frames for these three inputs.
+
+| Workload | 4 KiB | 16 KiB | 64 KiB |
+|---|---:|---:|---:|
+| Encoder source | 0.279 / 0.265 | 0.315 / 0.320 | 0.776 / 0.743 |
+| Synthetic, literal-heavy | 0.178 / 0.257 | 0.175 / 0.257 | 0.175 / 0.260 |
+| Synthetic, mixed distances | 0.207 / 0.195 | 0.271 / 0.263 | 0.265 / 0.255 |
+| Synthetic, four-byte repeats | 1.136 / 1.201 | 1.153 / 1.198 | 1.154 / 1.229 |
+
+Rust was faster on two source pages and slower on the 16 KiB page.
+The literal-heavy fixture favored C at every size. A separate four-byte
+copy specialization improved short synthetic matches but raised the
+median time on all three source pages relative to the general Rust copy.
+The decoder uses the general copy.
+
+The i7-13700HX ran GCC 14.3 and rustc 1.98.1 at optimization level 3,
+pinned to CPU 2, with the scalar C copy helpers and LTO disabled.
+Each implementation warmed up for 32 calls. The table pools 45 batches
+per cell from three runs, alternating implementation order within a run.
+Each batch decoded 1 MiB into a reused output buffer. Timing excludes
+framing, checksum and allocation. Stack use was not measured.
+
+Run `taskset -c 2 make -s bench-rust-tokens RUST_BUILD=build-tokens` for
+the synthetic CSV. For a source page, save the chosen prefix to `page`,
+then run `./vaptvupt -c -m fast -w 16 --fast -o page.vv page`. For these
+three checksum-free, single-block type-1 frames, the payload starts at
+byte offset 23 and extends to EOF. Extract it with
+`tail -c +24 page.vv > payload` and run
+`taskset -c 2 build-tokens/bench_plain_tokens payload page`.
+
 ## v2.65.13 one-shot and small-input measurements (2026-09-30)
 
 Canonical baseline: v2.65.12, `649f98bc904b85caaf428ab9afd0448544b58e3d`.

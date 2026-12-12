@@ -183,6 +183,15 @@ bench-rust-checksum:
 	@$(RUSTC) --edition=2021 -C opt-level=3 bench/bench_checksum.rs --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" -C "link-arg=$(RUST_BUILD)/checksum.o" -o "$(RUST_BUILD)/bench_checksum"
 	@"$(RUST_BUILD)/bench_checksum"
 
+.PHONY: bench-rust-tokens
+bench-rust-tokens:
+	@mkdir -p "$(RUST_BUILD)"
+	@$(CC) $(CFLAGS) -fno-lto -DVV_DISABLE_SIMD=1 -ffunction-sections -fdata-sections -c bench/plain_tokens_c_shim.c -o "$(RUST_BUILD)/token_decoder.o"
+	@$(CC) $(CFLAGS) -fno-lto -DVV_DISABLE_SIMD=1 -ffunction-sections -fdata-sections -c src/vv_simd.c -o "$(RUST_BUILD)/token_scalar_copy.o"
+	@$(RUSTC) --edition=2021 --crate-name vaptvupt_plain_tokens --crate-type rlib -C opt-level=3 rust/plain-tokens/src/lib.rs -o "$(RUST_BUILD)/libvaptvupt_plain_tokens.rlib"
+	@$(RUSTC) --edition=2021 -C opt-level=3 bench/bench_plain_tokens.rs --extern "vaptvupt_plain_tokens=$(RUST_BUILD)/libvaptvupt_plain_tokens.rlib" -C "link-arg=$(RUST_BUILD)/token_decoder.o" -C "link-arg=$(RUST_BUILD)/token_scalar_copy.o" -o "$(RUST_BUILD)/bench_plain_tokens"
+	@"$(RUST_BUILD)/bench_plain_tokens"
+
 .PHONY: compact-context-test
 compact-context-test: $(TEST24_SRC) $(CORE_HEADERS)
 	$(CC) $(CFLAGS) -DVV_DISABLE_SIMD=1 -DVV_SMALL_FAST_CONTEXT=1 $(ENTROPY_TEST_FLAGS) $(TEST24_SRC) $(LDFLAGS) $(ENTROPY_TEST_LDFLAGS) -o test_compact_context
