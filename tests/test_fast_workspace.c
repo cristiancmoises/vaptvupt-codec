@@ -5,6 +5,7 @@
  * when the linker applies wrapping after LTO.
  */
 #include "vaptvupt.h"
+#include "vv_page.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -181,6 +182,25 @@ static int invalid_init(guarded_t *storage, size_t max_input,
     CHECK(null_output || ctx == NULL);
     CHECK(filled(storage->data, storage->cap, CANARY));
     CHECK(guarded_ok(storage));
+    return 1;
+}
+
+static int page_range_tests(void) {
+    strcpy(test_case, "16-bit page position ranges");
+    unsigned int next = VV_PAGE_LIMIT;
+    CHECK(vv_page_begin(&next, 0) == 0 && next == VV_PAGE_LIMIT);
+    CHECK(vv_page_begin(&next, 3) == 0 && next == VV_PAGE_LIMIT);
+    CHECK(vv_page_begin(&next, VV_PAGE_LIMIT + 1) == 0 && next == VV_PAGE_LIMIT);
+    for (unsigned int length = 4; length <= VV_PAGE_LIMIT; length++) {
+        unsigned int positions = length - 3;
+        unsigned int last_base = VV_PAGE_LIMIT - positions;
+        next = 0;
+        CHECK(vv_page_begin(&next, length) == 1 && next == positions + 1);
+        next = last_base;
+        CHECK(vv_page_begin(&next, length) == last_base && next == VV_PAGE_LIMIT);
+        next = last_base + 1;
+        CHECK(vv_page_begin(&next, length) == 1 && next == positions + 1);
+    }
     return 1;
 }
 
@@ -483,18 +503,19 @@ static int compression_tests(void) {
                     }
                 }
                 if (maximum == PAGE_MAX) {
-                    /* Explicit long->small transitions without re-init:
-                     * sparse-map reset must make old large-input roots and
-                     * chain entries unreachable for each new small frame. */
+                    /* A 65536-byte page reserves 65533 positions. Two
+                     * more fit exactly before the range must start over.
+                     * Mix repeated hashes, tiny pages and failed calls. */
                     static const size_t alternating[] = {
-                        PAGE_MAX, 4096, 16384, 1, 4097, 0, 4096
+                        PAGE_MAX, 5, 0, 1, 3, 4, 4096, 16384, 1, 4097, 0, 4096,
+                        PAGE_MAX, 6, 4096, 4096, PAGE_MAX, PAGE_MAX
                     };
                     for (size_t i = 0; i < sizeof(alternating) / sizeof(alternating[0]); i++) {
                         size_t n = alternating[i];
                         snprintf(test_case, sizeof(test_case),
                                  "alternating max=%zu wlog=%u opts=%u step=%zu n=%zu",
                                  maximum, windows[w], variant, i, n);
-                        make_input(source.data, n, (unsigned)((i + 3) % 4));
+                        make_input(source.data, n, i >= 13 ? 1 : (unsigned)((i + 3) % 4));
                         CHECK(rejected_compress(ctx, source.data, n, &output,
                                   vv_compress_bound(n) - 1, 0, VV_ERR_OVERFLOW));
                         CHECK(parity(ctx, &saved, n == 0 ? NULL : source.data, n,
@@ -519,7 +540,7 @@ static int compression_tests(void) {
 }
 
 int main(void) {
-    if (!hook_tests() || !init_tests() || !compression_tests() ||
+    if (!hook_tests() || !page_range_tests() || !init_tests() || !compression_tests() ||
         !high_position_tests()) return 1;
     printf("FAST context tests: %u checks, %u legacy byte-parity cases passed",
            checks, parity_cases);

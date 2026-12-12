@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Compare two trusted CLI builds and decode each frame with both versions."""
+
+import argparse
+import hashlib
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+def check_build(binary: Path, expected: str) -> None:
+    help_text = subprocess.run(
+        [binary, "-h"], capture_output=True, check=True, timeout=10
+    )
+    prefix = f"VaptVupt {expected} ".encode()
+    if not (help_text.stdout + help_text.stderr).startswith(prefix):
+        raise ValueError(f"expected VaptVupt {expected} at {binary}")
+
+
+def transform(binary: Path, source: Path, target: Path, *options: str) -> bytes:
+    if target.exists():
+        raise FileExistsError(target)
+    subprocess.run(
+        [binary, *options, "-o", target, source],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        timeout=20,
+    )
+    return target.read_bytes()
+
+
+def compare(old: Path, new: Path) -> None:
+    check_build(old, "2.65.13")
+    check_build(new, "2.65.14")
+    sizes = (0, 1, 4, 5, 255, 1024, 4095, 4096, 4097, 16384, 65535, 65536, 65537)
+    inputs = {
+        "random": hashlib.shake_256(b"vv-pages").digest(max(sizes)),
+        "periodic": bytes(range(251)) * 262,
+        "records": b"".join(
+            b"page:resident;offset=" + index.to_bytes(4, "little") + b"\n"
+            for index in range(2600)
+        ),
+    }
+    profiles = (
+        ("-m", "fast"),
+        ("-m", "fast", "-w", "10", "-A", "1", "--no-rep", "--fast"),
+        ("-m", "fast", "-w", "24", "-D", "7", "--format-v2"),
+        ("-m", "balanced", "--format-v2"),
+        ("-m", "extreme"),
+    )
+    cases = 0
+    for label, data in inputs.items():
+        for size in sizes:
+            original = data[:size]
+            if len(original) != size:
+                raise ValueError(f"short fixture {label} at {size}")
+            for options in profiles:
+                with tempfile.TemporaryDirectory(prefix="vv-parity-") as directory:
+                    root = Path(directory)
+                    source = root / "input"
+                    source.write_bytes(original)
+                    frames = []
+                    for writer, binary in enumerate((old, new)):
+                        frame = root / f"{writer}.vv"
+                        frames.append(transform(binary, source, frame, "-c", *options))
+                        for reader, decoder in enumerate((old, new)):
+                            target = root / f"decoded-{writer}-{reader}"
+                            if transform(decoder, frame, target, "-d") != original:
+                                raise RuntimeError(
+                                    (label, size, options, writer, reader)
+                                )
+                    if not frames[0] or frames[0] != frames[1]:
+                        raise RuntimeError(("frame mismatch", label, size, options))
+                    cases += 1
+    print(f"PASS: {cases} identical frame pairs, {cases * 4} decoder checks")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("old", type=Path, help="trusted 2.65.13 CLI")
+    parser.add_argument("new", type=Path, help="2.65.14 CLI under test")
+    arguments = parser.parse_args()
+    compare(arguments.old.resolve(strict=True), arguments.new.resolve(strict=True))

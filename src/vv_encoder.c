@@ -16,6 +16,7 @@
 
 #include <stdio.h>
 #include "vv_platform.h"
+#include "vv_page.h"
 #include "vv_huffman.h"
 #include "vv_ans.h"
 #include "vv_bcj.h"
@@ -250,8 +251,8 @@ static inline VV_NO_SANITIZE_INTEGER uint32_t hash3_short(const uint8_t *p) {
 typedef struct {
     int32_t *table;        /* Primary hash5: VV_HC_SIZE entries */
     int32_t *chain;        /* Primary chain: window_size entries */
-    uint16_t *table16;     /* Borrowed roots for independent FAST pages only */
-    uint16_t *chain16;     /* 0xffff is empty; input positions end at 65532 */
+    uint16_t *table16;     /* Biased positions for independent FAST pages */
+    uint16_t *chain16;
     int32_t *table4;       /* Secondary hash4: VV_HC4_SIZE entries */
     int32_t *hash4_chain;  /* Secondary chain (SEPARATE from primary) */
     int32_t *table3;       /* Tertiary hash3 (v2 only): VV_HC3_SIZE entries, NULL on v1 */
@@ -259,6 +260,7 @@ typedef struct {
     uint32_t chain_mask;
     uint32_t chain_depth;
     uint32_t rep[3];       /* 3 most recent match offsets */
+    int32_t  base16;       /* Older roots decode to negative positions */
     uint8_t  wlog;         /* Window log: controls max offset distance */
     uint8_t  use_hash4;    /* Enable hash4 fallback (binary data only) */
     uint8_t  use_hash3;    /* Enable hash3 fallback (format v2 only) */
@@ -303,18 +305,11 @@ typedef struct {
 static void matcher_prepare(matcher_t *m, uint32_t window_log, uint32_t wsz,
                             uint32_t depth, int use_hash4,
                             const uint8_t *small_src, size_t small_len) {
-    if (m->table16) {
-        if (small_src) {
-            for (size_t pos = 0; pos + 4 <= small_len; pos++)
-                m->table16[hash_safe(small_src + pos, (int32_t)(small_len - pos))] = UINT16_MAX;
-        } else {
-            memset(m->table16, 0xFF, VV_HC_SIZE * sizeof(uint16_t));
-        }
-    } else if (small_src) {
+    if (m->table && small_src) {
         /* Include the final four-byte hash variant as well as hash5. */
         for (size_t pos = 0; pos + 4 <= small_len; pos++)
             m->table[hash_safe(small_src + pos, (int32_t)(small_len - pos))] = -1;
-    } else {
+    } else if (m->table) {
         memset(m->table, 0xFF, VV_HC_SIZE * sizeof(int32_t));
     }
     if (m->table4) memset(m->table4, 0xFF, VV_HC4_SIZE * sizeof(int32_t));
@@ -390,6 +385,27 @@ static int matcher_init(matcher_t *m, uint32_t window_log, uint32_t depth,
     return matcher_init_for_input(m, window_log, depth, use_hash4, NULL, 0);
 }
 
+/* One independent FAST block fits in 16-bit positions. Keep every hash
+ * bit and cap the circular chain by both the input and advertised window. */
+static int matcher_init_page(matcher_t *m, uint32_t window_log, uint32_t depth,
+                             const uint8_t *src, size_t length) {
+    uint32_t slots = 1u << window_log;
+    while (slots > 1 && slots / 2 >= length) slots /= 2;
+    memset(m, 0, sizeof(*m));
+    m->table16 = malloc((VV_HC_SIZE + slots) * sizeof(uint16_t));
+    if (!m->table16) return 0;
+    m->chain16 = m->table16 + VV_HC_SIZE;
+    m->base16 = 1;
+    if (length <= 4096) {
+        for (size_t pos = 0; pos + 4 <= length; pos++)
+            m->table16[hash_safe(src + pos, (int32_t)(length - pos))] = 0;
+    } else {
+        memset(m->table16, 0, VV_HC_SIZE * sizeof(uint16_t));
+    }
+    matcher_prepare(m, window_log, slots, depth, 0, NULL, 0);
+    return 1;
+}
+
 /* Apply format v2 matcher constraints. Must be called whenever the
  * encoder is producing 'T'-tagged blocks, regardless of whether the
  * hash3 probe is active (the adaptive trial may decide not to enable
@@ -422,6 +438,8 @@ static int matcher_enable_hash3(matcher_t *m) {
 }
 
 static void matcher_free(matcher_t *m) {
+    /* Only heap matchers enter here. The compact chain shares its map. */
+    free(m->table16); m->table16 = m->chain16 = NULL;
     free(m->table); m->table = NULL;
     free(m->chain); m->chain = NULL;
     free(m->table4); m->table4 = NULL;
@@ -467,7 +485,7 @@ static inline void matcher_insert_fast(matcher_t *m, const uint8_t *data,
     uint32_t h = hash5(data + pos);
     if (m->table16) {
         m->chain16[pos & m->chain_mask] = m->table16[h];
-        m->table16[h] = (uint16_t)pos;
+        m->table16[h] = (uint16_t)(m->base16 + pos);
         return;
     }
     m->chain[pos & m->chain_mask] = m->table[h];
@@ -490,7 +508,7 @@ static inline void matcher_insert(matcher_t *m, const uint8_t *data,
     uint32_t h = hash_safe(data + pos, end - pos);
     if (m->table16) {
         m->chain16[pos & m->chain_mask] = m->table16[h];
-        m->table16[h] = (uint16_t)pos;
+        m->table16[h] = (uint16_t)(m->base16 + pos);
         return;
     }
     m->chain[pos & m->chain_mask] = m->table[h];
@@ -862,8 +880,7 @@ single_probe_match(const matcher_t *m, const uint8_t *data,
 
     uint32_t h = hash_safe(data + pos, end - pos);
     int compact = m->table16 != NULL;
-    int32_t ref = compact ? m->table16[h] : m->table[h];
-    if (compact && ref == UINT16_MAX) ref = -1;
+    int32_t ref = compact ? (int32_t)m->table16[h] - m->base16 : m->table[h];
 
     uint32_t pos4;
     memcpy(&pos4, data + pos, 4);
@@ -875,9 +892,8 @@ single_probe_match(const matcher_t *m, const uint8_t *data,
     int32_t mm = (int32_t)m->max_match;
 
     while (ref >= limit && ref < pos && depth-- > 0) {
-        int32_t next_ref = compact ? m->chain16[ref & chain_mask]
+        int32_t next_ref = compact ? (int32_t)m->chain16[ref & chain_mask] - m->base16
                                    : chain_arr[ref & chain_mask];
-        if (compact && next_ref == UINT16_MAX) next_ref = -1;
         uint32_t b;
         memcpy(&b, data + ref, 4);
         if (pos4 == b) {
@@ -1281,6 +1297,7 @@ static VV_NOINLINE size_t compress_block_optimal(const uint8_t *src, size_t star
                                              pcap, &mp, VV_MODE_ULTRA_FAST, min_match);
                 if (pcsz > 0)
                     nlit = tok_lit_hist(ptok, pcsz, off_bytes, hist, of_hist, &nseq_pp);
+                vv_secure_zero(ptok, pcsz ? pcsz : pcap);
                 free(ptok);
             }
             matcher_free(&mp);
@@ -1658,7 +1675,7 @@ static size_t compress_block(const uint8_t *src, size_t start_pos, size_t block_
             if (m->accel) {
                 uint32_t step = 1 + (((uint32_t)failures * m->accel) >> 6);
                 if (mode >= VV_MODE_BALANCED && step > 8) step = 8;
-                pos += (int32_t)step;
+                pos += step < (uint32_t)(end - pos) ? (int32_t)step : end - pos;
                 failures++;
                 /* Early RAW bail: 128 KB into the block with zero
                  * matches means this block is going raw anyway (csz
@@ -1819,7 +1836,8 @@ static size_t emit_block(const uint8_t *src, size_t block_start, size_t braw,
         csz = compress_block_optimal(src, block_start, braw, tmp, tcap, m, min_match);
     else
         csz = compress_block(src, block_start, braw, tmp, tcap, m, mode, min_match);
-    if (wm) wm_max(&wm->tmp, csz);
+    /* A zero return may follow partial token writes. */
+    if (wm) wm_max(&wm->tmp, csz ? csz : tcap);
 
     /* SPRINT 124: in balanced/extreme, a token stream slightly larger
      * than raw can still win AFTER entropy coding — on low-match data
@@ -1978,13 +1996,14 @@ static size_t emit_block(const uint8_t *src, size_t block_start, size_t braw,
  * ═══════════════════════════════════════════════════════════════ */
 
 size_t vv_compress_bound(size_t src_len) {
-    return src_len + src_len / 255 + 256
-         + sizeof(vv_frame_header_t) + sizeof(vv_frame_footer_t);
+    size_t overhead = src_len / 255 + 256
+                    + sizeof(vv_frame_header_t) + sizeof(vv_frame_footer_t);
+    return src_len > SIZE_MAX - overhead ? 0 : src_len + overhead;
 }
 
 /* Caller storage contains this metadata followed by map, chain and scratch.
- * The independent 64 KiB input limit leaves 0xffff available as an empty
- * 16-bit root/link: an inserted position needs at least four input bytes.
+ * An inserted position needs at least four bytes. Even a 64 KiB page
+ * therefore fits in 16 bits with zero reserved for an empty root.
  * Keep all hash bits and chain links so parser choices remain unchanged.
  * Pointer-bearing metadata determines the public alignment query. */
 struct vv_fast_context_s {
@@ -1994,6 +2013,7 @@ struct vv_fast_context_s {
     size_t tmp_cap;
     uint8_t *tmp;
     uint32_t chain_slots;
+    unsigned int next_base;
 };
 
 static uint32_t fast_chain_slots(size_t max_input) {
@@ -2003,7 +2023,7 @@ static uint32_t fast_chain_slots(size_t max_input) {
 }
 
 size_t vv_fast_context_size(size_t max_input) {
-    if (max_input == 0 || max_input > 65536) return 0;
+    if (max_input == 0 || max_input > VV_PAGE_LIMIT) return 0;
     return sizeof(vv_fast_context_t)
          + VV_HC_SIZE * sizeof(uint16_t)
          + fast_chain_slots(max_input) * sizeof(uint16_t)
@@ -2056,10 +2076,12 @@ int64_t vv_fast_context_compress(vv_fast_context_t *ctx,
     /* Avoid NULL pointer arithmetic in hashing an empty input. */
     const uint8_t empty = 0;
     const uint8_t *input = src ? src : &empty;
-    /* With the compact roots, clearing the map is faster for a full 4 KiB
-     * page. Keep sparse reset for smaller inputs, where it avoids that cost. */
-    matcher_prepare(&ctx->m, wlog, slots, depth, 0,
-                    src_len < 4096 ? input : NULL, src_len);
+    /* Reserve before parsing. Even an interrupted parse must retire its
+     * positions. Subtracting base16 rejects older roots before dereference. */
+    ctx->m.base16 = (int32_t)vv_page_begin(&ctx->next_base, (unsigned int)src_len);
+    if (ctx->m.base16 == 1)
+        memset(ctx->m.table16, 0, VV_HC_SIZE * sizeof(uint16_t));
+    matcher_prepare(&ctx->m, wlog, slots, depth, 0, NULL, 0);
     ctx->m.single_probe = 1;
     ctx->m.accel = effective_accel(opts);
     ctx->m.no_rep = opts->no_rep ? 1 : 0;
@@ -2132,6 +2154,8 @@ int64_t vv_compress(const uint8_t *src, size_t src_len,
     if (opts && opts->filter_x86 && opts->filter_arm64) {
         return VV_ERR_PARAM;
     }
+    if (!dst || (!src && src_len)) return VV_ERR_PARAM;
+    if (src_len > VV_MAX_ONESHOT_SIZE) return VV_ERR_OVERFLOW;
 
     int auto_on = opts && opts->filter_auto &&
                   !opts->filter_x86 && !opts->filter_arm64;
@@ -2174,6 +2198,7 @@ int64_t vv_compress_inner(const uint8_t *src, size_t src_len,
      * protocols rely on it as a flush marker). */
     if (!dst) return VV_ERR_PARAM;
     if (src_len > 0 && !src) return VV_ERR_PARAM;
+    if (src_len > VV_MAX_ONESHOT_SIZE) return VV_ERR_OVERFLOW;
     if (dst_cap < sizeof(vv_frame_header_t) + sizeof(vv_frame_footer_t) + 16)
         return VV_ERR_OVERFLOW;
 
@@ -2240,6 +2265,7 @@ int64_t vv_compress_inner(const uint8_t *src, size_t src_len,
                 matcher_free(&m20);
             }
 
+            vv_secure_zero(trial_buf, trial_cap);
             free(trial_buf);
             if (sz20 > 0 && sz16 > 0 && sz20 < (sz16 * 97 / 100)) wlog = 20;
             /* Binary-like detection: best trial ratio < 2:1. A zero
@@ -2330,8 +2356,10 @@ int64_t vv_compress_inner(const uint8_t *src, size_t src_len,
     static const uint8_t empty_input;
     const uint8_t *small_src = src_len <= 4096 ?
         (src_len ? src : &empty_input) : NULL;
-    if (!matcher_init_for_input(&m, wlog, depth, enable_hash4,
-                                small_src, src_len)) {
+    int initialized = opts->mode == VV_MODE_ULTRA_FAST && src_len <= VV_PAGE_LIMIT
+        ? matcher_init_page(&m, wlog, depth, src, src_len)
+        : matcher_init_for_input(&m, wlog, depth, enable_hash4, small_src, src_len);
+    if (!initialized) {
         return VV_ERR_NOMEM;
     }
     /* SPRINT 58: enable the single-probe match finder for ULTRA_FAST.
@@ -2425,6 +2453,11 @@ int64_t vv_compress_inner(const uint8_t *src, size_t src_len,
                                     op, dst_cap - (size_t)(op - dst), min_match,
                                     opts->compat_v246_5_decoder, &wm);
         if (written == 0) {
+            /* The failed block can leave partial writes with no valid length. */
+            vv_secure_zero(tmp, tcap);
+            vv_secure_zero(lit_buf, lit_cap);
+            vv_secure_zero(stripped, tcap);
+            vv_secure_zero(ent_buf, ent_cap);
             free(lit_buf); free(stripped); free(ent_buf);
             free(tmp); matcher_free(&m);
             return VV_ERR_OVERFLOW;
@@ -2879,7 +2912,9 @@ int64_t vv_compress_mt(const uint8_t *src, size_t src_len,
     }
 
     /* Split into N chunks */
-    size_t n_chunks = (src_len + chunk_size - 1) / chunk_size;
+    if (chunk_size > VV_MAX_ONESHOT_SIZE || src_len > PTRDIFF_MAX)
+        return VV_ERR_OVERFLOW;
+    size_t n_chunks = 1 + (src_len - 1) / chunk_size;
 
     /* Allocate per-chunk temporary output buffers. Each could be up to
      * vv_compress_bound(chunk_size), which can be ~4 MB * 1.01 for a
@@ -2921,7 +2956,7 @@ int64_t vv_compress_mt(const uint8_t *src, size_t src_len,
     }
     for (size_t i = 0; i < n_chunks; i++) {
         size_t off = i * chunk_size;
-        size_t len = (off + chunk_size <= src_len) ? chunk_size : (src_len - off);
+        size_t len = chunk_size < src_len - off ? chunk_size : src_len - off;
         tasks[i].src = src + off;
         tasks[i].src_len = len;
         tasks[i].dst = chunk_dst[i];
@@ -2934,22 +2969,38 @@ int64_t vv_compress_mt(const uint8_t *src, size_t src_len,
     pool.tasks = tasks;
     pool.ntasks = n_chunks;
     pool.next_task = 0;
-    pthread_mutex_init(&pool.mutex, NULL);
+    int mutex_ready = pthread_mutex_init(&pool.mutex, NULL) == 0;
 
-    pthread_t *threads = (pthread_t *)malloc(nthreads * sizeof(pthread_t));
-    if (!threads) {
+    pthread_t *threads = mutex_ready ?
+        (pthread_t *)malloc(nthreads * sizeof(pthread_t)) : NULL;
+    if (mutex_ready && !threads) {
         pthread_mutex_destroy(&pool.mutex);
         free(tasks);
         for (size_t i = 0; i < n_chunks; i++) free(chunk_dst[i]);
         free(chunk_dst); free(chunk_sz);
         return VV_ERR_NOMEM;
     }
-    for (unsigned int t = 0; t < nthreads; t++)
-        pthread_create(&threads[t], NULL, mt_worker, &pool);
-    for (unsigned int t = 0; t < nthreads; t++)
-        pthread_join(threads[t], NULL);
+    if (mutex_ready) {
+        unsigned int started = 0;
+        for (; started < nthreads; started++) {
+            if (pthread_create(&threads[started], NULL, mt_worker, &pool) != 0)
+                break;
+        }
+        /* A creation failure leaves a valid pool. Finish queued work on
+         * this thread, including when no worker could be started. */
+        if (started < nthreads) mt_worker(&pool);
+        for (unsigned int t = 0; t < started; t++)
+            pthread_join(threads[t], NULL);
+        pthread_mutex_destroy(&pool.mutex);
+    } else {
+        /* No worker may use a mutex that failed to initialize. */
+        for (size_t i = 0; i < n_chunks; i++) {
+            mt_task_t *t = &tasks[i];
+            t->result = vv_compress(t->src, t->src_len, t->dst,
+                                    t->dst_cap, t->opts);
+        }
+    }
     free(threads);
-    pthread_mutex_destroy(&pool.mutex);
 
     for (size_t i = 0; i < n_chunks; i++) chunk_sz[i] = tasks[i].result;
     free(tasks);
@@ -2958,7 +3009,7 @@ int64_t vv_compress_mt(const uint8_t *src, size_t src_len,
     (void)nthreads;
     for (size_t i = 0; i < n_chunks; i++) {
         size_t off = i * chunk_size;
-        size_t len = (off + chunk_size <= src_len) ? chunk_size : (src_len - off);
+        size_t len = chunk_size < src_len - off ? chunk_size : src_len - off;
         chunk_sz[i] = vv_compress(src + off, len, chunk_dst[i], chunk_cap, opts);
     }
 #endif
@@ -2966,19 +3017,14 @@ int64_t vv_compress_mt(const uint8_t *src, size_t src_len,
     /* Check for errors and total up sizes */
     int64_t total = 0;
     for (size_t i = 0; i < n_chunks; i++) {
-        if (chunk_sz[i] < 0) {
-            int64_t err = chunk_sz[i];
+        if (chunk_sz[i] < 0 || chunk_sz[i] > INT64_MAX - total ||
+            (uint64_t)chunk_sz[i] > dst_cap - (size_t)total) {
+            int64_t err = chunk_sz[i] < 0 ? chunk_sz[i] : VV_ERR_OVERFLOW;
             for (size_t j = 0; j < n_chunks; j++) free(chunk_dst[j]);
             free(chunk_dst); free(chunk_sz);
             return err;
         }
         total += chunk_sz[i];
-    }
-
-    if ((size_t)total > dst_cap) {
-        for (size_t i = 0; i < n_chunks; i++) free(chunk_dst[i]);
-        free(chunk_dst); free(chunk_sz);
-        return VV_ERR_OVERFLOW;
     }
 
     /* Concatenate frames into dst */

@@ -34,7 +34,7 @@ int64_t vvz_compress(const uint8_t *src, size_t src_len,
 int64_t vvz_decompress(const uint8_t *src, size_t src_len,
                        uint8_t *dst, size_t dst_cap);
 
-/* Upper bound on compressed size for a given input length. */
+/* Upper bound on compressed size, or zero if it would exceed SIZE_MAX. */
 size_t vvz_compress_bound(size_t src_len);
 
 #ifdef __cplusplus

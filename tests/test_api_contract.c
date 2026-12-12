@@ -10,11 +10,13 @@
  */
 
 #include "vaptvupt.h"
+#include "vaptvupt_api.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define CHECK(cond, msg) do { \
+    checks++; \
     if (cond) printf("  ✓ %s\n", msg); \
     else { printf("  ✗ FAIL: %s\n", msg); fails++; } \
 } while(0)
@@ -82,8 +84,25 @@ fail:
     return 0;
 }
 
+static int size_limit_cases(void)
+{
+    const size_t overhead = 256 + sizeof(vv_frame_header_t) + sizeof(vv_frame_footer_t);
+    size_t lower = 0, upper = SIZE_MAX;
+    while (upper - lower > 1) {
+        size_t middle = lower + (upper - lower) / 2;
+        if (middle / 255 + overhead <= SIZE_MAX - middle)
+            lower = middle;
+        else
+            upper = middle;
+    }
+    return vv_compress_bound(0) == overhead &&
+           vv_compress_bound(lower) == lower + lower / 255 + overhead &&
+           vv_compress_bound(upper) == 0 && vvz_compress_bound(upper) == 0 &&
+           vv_compress_bound(SIZE_MAX) == 0 && vvz_compress_bound(SIZE_MAX) == 0;
+}
+
 int main(void) {
-    int fails = 0;
+    int fails = 0, checks = 0;
     uint8_t buf[1024];
     uint8_t small[8] = {0};
     int64_t r;
@@ -91,6 +110,16 @@ int main(void) {
     vv_options_t opts;
 
     CHECK(footer_capacity_cases(), "exact footer capacities preserve output bounds and valid frame bytes");
+    CHECK(size_limit_cases(), "size bounds reject the first unrepresentable result without wrapping");
+    vv_default_options(&opts);
+    opts.filter_auto = 1;
+    const size_t oversized = VV_MAX_ONESHOT_SIZE + 1;
+    memset(buf, 0xa5, sizeof(buf));
+    CHECK(vv_compress(small, oversized, buf, sizeof(buf), &opts) == VV_ERR_OVERFLOW &&
+          vvz_compress(small, oversized, buf, sizeof(buf), 1) == VV_ERR_OVERFLOW &&
+          vv_compress_mt(small, oversized + 1, buf, sizeof(buf), &opts, 2,
+                         oversized) == VV_ERR_OVERFLOW && buf[0] == 0xa5,
+          "unsupported matcher lengths fail before filtering or writing the header");
     
     /* === vv_compress NULL/bad-arg checks === */
     printf("vv_compress edge cases:\n");
@@ -304,6 +333,6 @@ int main(void) {
           "NULL zero-length streaming update is a no-op");
     
     printf("\n%s: %d fails / %d total\n", fails ? "FAIL" : "PASS",
-           fails, 36);
+           fails, checks);
     return fails ? 1 : 0;
 }

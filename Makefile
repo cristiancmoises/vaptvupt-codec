@@ -152,8 +152,14 @@ all: $(TARGET)
 
 .PHONY: small-alloc-test
 small-alloc-test: tests/test_small_encoder_alloc.c $(CORE_SRC) $(CORE_HEADERS)
-	$(CC) $(CFLAGS) -DVV_DISABLE_SIMD=1 tests/test_small_encoder_alloc.c $(CORE_SRC) $(LDFLAGS) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o test_small_encoder_alloc
+	$(CC) $(CFLAGS) -DVV_DISABLE_SIMD=1 tests/test_small_encoder_alloc.c $(CORE_SRC) $(LDFLAGS) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free -o test_small_encoder_alloc
 	./test_small_encoder_alloc
+
+.PHONY: mt-failure-test
+mt-failure-test: tests/test_mt_failure.c $(CORE_SRC) $(CORE_HEADERS)
+	@test "$$(uname -s)" = Linux || { echo "mt-failure-test requires Linux linker wrapping"; exit 1; }
+	$(CC) $(CFLAGS) -DVV_ENABLE_THREADS -DVV_DISABLE_SIMD=1 tests/test_mt_failure.c $(CORE_SRC) $(LDFLAGS) -pthread -Wl,--wrap=pthread_create,--wrap=pthread_join,--wrap=pthread_mutex_init,--wrap=pthread_mutex_destroy -o test_mt_failure
+	./test_mt_failure
 
 .PHONY: scalar-test
 scalar-test:
@@ -377,6 +383,7 @@ test: $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_B
 	./$(TEST26_BIN)
 ifeq ($(shell uname -s),Linux)
 	$(MAKE) small-alloc-test
+	$(MAKE) mt-failure-test
 endif
 	@echo ""
 	@echo "OOM-robustness sweep (no crash on any single allocation failure):"
@@ -631,6 +638,7 @@ bench: $(TARGET)
 
 clean:
 	rm -f test_small_encoder_alloc
+	rm -f test_mt_failure
 	rm -f $(TARGET) $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN) $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN) *.vv *.zupt *.orig
 	rm -rf tests/corpus_bad
 
@@ -644,6 +652,7 @@ amalg:
 	@echo "/* VaptVupt amalgamation — single-file build */" > build/vaptvupt.c
 	@echo "/* SPDX-License-Identifier: Apache-2.0 AND BSD-2-Clause */" >> build/vaptvupt.c
 	@echo '#include "vaptvupt.h"' >> build/vaptvupt.c
+	@cat include/vv_page.h >> build/vaptvupt.c
 	@for f in src/vv_xxh64.c src/vv_simd.c src/vv_huffman.c src/vv_ans.c src/vv_bcj.c src/vv_encoder.c src/vv_decoder.c src/vaptvupt_api.c; do \
 		echo "" >> build/vaptvupt.c; \
 		echo "/* ── $$f ── */" >> build/vaptvupt.c; \
@@ -673,6 +682,7 @@ amalg-verify:
 	echo "/* VaptVupt amalgamation — single-file build */" > $$tmpdir/build/vaptvupt.c && \
 	echo "/* SPDX-License-Identifier: Apache-2.0 AND BSD-2-Clause */" >> $$tmpdir/build/vaptvupt.c && \
 	echo '#include "vaptvupt.h"' >> $$tmpdir/build/vaptvupt.c && \
+	cat include/vv_page.h >> $$tmpdir/build/vaptvupt.c && \
 	for f in src/vv_xxh64.c src/vv_simd.c src/vv_huffman.c src/vv_ans.c src/vv_bcj.c src/vv_encoder.c src/vv_decoder.c src/vaptvupt_api.c; do \
 		echo "" >> $$tmpdir/build/vaptvupt.c; \
 		echo "/* ── $$f ── */" >> $$tmpdir/build/vaptvupt.c; \

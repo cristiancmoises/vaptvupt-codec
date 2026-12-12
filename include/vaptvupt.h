@@ -23,8 +23,8 @@ extern "C" {
 
 #define VV_VERSION_MAJOR  2
 #define VV_VERSION_MINOR  65
-#define VV_VERSION_PATCH  13
-#define VV_VERSION_STRING "2.65.13"
+#define VV_VERSION_PATCH  14
+#define VV_VERSION_STRING "2.65.14"
 
 #define VV_MAGIC          0x56560100u  /* "VV\x01\x00" */
 #define VV_MAX_BLOCK_SIZE (1u << 20)   /* 1 MB per block */
@@ -279,8 +279,12 @@ static inline void vv_default_options(vv_options_t *o) {
  * PUBLIC API — ONE-SHOT
  * ═══════════════════════════════════════════════════════════════ */
 
+/* The matchers use signed 32-bit positions with four bytes of lookahead. */
+#define VV_MAX_ONESHOT_SIZE ((size_t)INT32_MAX - 4u)
+
 /* Compress src[0..src_len-1] into dst[0..dst_cap-1].
- * Returns compressed size, or negative error code. */
+ * Returns compressed size, or negative error code. Inputs larger than
+ * VV_MAX_ONESHOT_SIZE require streaming or a split into smaller frames. */
 int64_t vv_compress(const uint8_t *src, size_t src_len,
                     uint8_t *dst, size_t dst_cap,
                     const vv_options_t *opts);
@@ -312,7 +316,7 @@ int64_t vv_decompress_flags(const uint8_t *src, size_t src_len,
                             uint8_t *dst, size_t dst_cap,
                             uint32_t flags);
 
-/* Compute upper bound on compressed size for src_len input bytes. */
+/* Upper bound on compressed size, or zero if it would exceed SIZE_MAX. */
 size_t vv_compress_bound(size_t src_len);
 
 /* Caller-owned FAST contexts for independent inputs up to 64 KiB.
@@ -359,14 +363,11 @@ int64_t vv_fast_context_compress(vv_fast_context_t *ctx,
  * MULTI-THREADED COMPRESSION
  *
  * Compresses large inputs in parallel by splitting into independent
- * frames (each a valid VaptVupt frame on its own — concatenated output
- * is a valid .zupt file that vv_decompress handles natively as a
- * multi-frame stream).
+ * frames. vv_decompress handles the resulting multi-frame codec stream.
  *
  * Requires the library to be built with VV_ENABLE_THREADS (and
  * linked with -lpthread on POSIX). If threads are not available,
- * the function falls back to sequential single-threaded encoding,
- * producing bit-identical output to vv_compress.
+ * the function falls back to sequential encoding of the same chunks.
  *
  * Tradeoff: multi-frame output is ~0.5-2% larger than a single
  * vv_compress frame because cross-frame match history is lost. Use
@@ -376,10 +377,11 @@ int64_t vv_fast_context_compress(vv_fast_context_t *ctx,
 /* Compress src in parallel using up to nthreads worker threads.
  * If nthreads is 0, uses the number of online CPUs (or 1 if that
  * cannot be determined). If the library was built without threading,
- * this acts exactly like vv_compress (nthreads is ignored).
+ * the chunks are encoded sequentially (nthreads is ignored).
  *
  * chunk_size controls the frame split size — must be ≥ 1 MB for
- * reasonable compression ratio. If 0, defaults to 4 MB.
+ * reasonable compression ratio. If 0, defaults to 4 MB. Each frame's
+ * input must fit VV_MAX_ONESHOT_SIZE.
  *
  * Returns compressed size on success, negative error code on failure. */
 int64_t vv_compress_mt(const uint8_t *src, size_t src_len,

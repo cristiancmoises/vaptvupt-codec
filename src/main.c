@@ -299,9 +299,18 @@ int main(int argc, char **argv) {
         /* MT path uses slightly larger bound because concatenated frames
          * have per-frame overhead. Add 64 KB per potential chunk. */
         size_t dst_cap = vv_compress_bound(input_len);
+        if (!dst_cap || (nthreads == 1 && input_len > VV_MAX_ONESHOT_SIZE)) {
+            fprintf(stderr, "Input too large for this mode. Use -T 0 for multiple frames.\n");
+            free(input_data);
+            return 1;
+        }
         if (nthreads != 1) {
-            size_t n_chunks = (input_len + 4 * 1024 * 1024 - 1) / (4 * 1024 * 1024);
-            if (n_chunks < 1) n_chunks = 1;
+            size_t n_chunks = input_len ? 1 + (input_len - 1) / (4 * 1024 * 1024) : 1;
+            if (n_chunks > (SIZE_MAX - dst_cap) / 65536) {
+                fprintf(stderr, "Output capacity exceeds platform limits.\n");
+                free(input_data);
+                return 1;
+            }
             dst_cap += n_chunks * 65536;
         }
         uint8_t *dst = (uint8_t *)malloc(dst_cap);
@@ -470,6 +479,11 @@ int main(int argc, char **argv) {
             opts.mode = mvs[mi];
 
             size_t dst_cap = vv_compress_bound(input_len);
+            if (!dst_cap || input_len > VV_MAX_ONESHOT_SIZE) {
+                fprintf(stderr, "Input too large for single-frame benchmarking.\n");
+                free(input_data);
+                return 1;
+            }
             uint8_t *comp = (uint8_t *)malloc(dst_cap);
             if (!comp) continue;
 
