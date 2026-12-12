@@ -43,6 +43,10 @@ validar cabeçalhos, limites do bloco e checksum. Para RAW, pode emprestar
 uma fatia do próprio quadro. Os demais modos e o streaming usam a API C.
 
 Execute `make rust-tokens-test` para testar com e sem otimização.
+O teste percorre todos os prefixos truncados de entradas fixas com matches
+sobrepostos, saída insuficiente, offsets independentes de entrada e saída
+e reutilização após erros. As entradas cobrem páginas de 4, 16 e 64 KiB e
+limites das extensões de comprimento.
 Com uma CLI 2.65.13 confiável, execute
 `make rust-token-parity BASELINE_CODEC=/caminho/vaptvupt-2.65.13`.
 O teste usa os dois codificadores C, os dois decodificadores C e o leitor

@@ -59,7 +59,11 @@ it may already contain decoded bytes. The caller validates frame headers,
 block boundaries and the optional checksum. For RAW blocks the caller can
 borrow the payload directly. The C API handles other modes and streaming.
 
-Run `make rust-tokens-test` for debug and optimized tests. Given a trusted
+Run `make rust-tokens-test` for debug and optimized tests, including every
+truncated prefix of fixed overlapping-match fixtures, insufficient output,
+independent input/output offsets, and successful reuse after errors.
+The fixtures cover 4, 16 and 64 KiB pages and extension-length boundaries.
+Given a trusted
 2.65.13 CLI, `make rust-token-parity BASELINE_CODEC=/path/to/vaptvupt-2.65.13`
 checks both C encoders, both C decoders and the Rust reader. The additional
 cases use 4, 16 and 64 KiB pages with checksums on and off.

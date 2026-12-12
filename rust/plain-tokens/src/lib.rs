@@ -209,4 +209,77 @@ mod tests {
             Err(OutputSize)
         );
     }
+
+    fn overlapping_page(size: usize) -> (Vec<u8>, Vec<u8>) {
+        let mut payload = std::vec![0x3f, b'a', b'b', b'c', 3, 0];
+        // Three initial literals, a match, and one final literal.
+        let match_code = size - 8;
+        append_extension(&mut payload, match_code);
+        payload.extend_from_slice(b"\x10!");
+        let mut expected: Vec<u8> = (0..size - 1).map(|i| b"abc"[i % 3]).collect();
+        expected.push(b'!');
+        (payload, expected)
+    }
+
+    #[test]
+    fn truncated_pages_and_capacity_errors_allow_retry() {
+        for size in [23, 24, 278, 279, 4096, 16384, MAX_PAGE_SIZE] {
+            let (payload, expected) = overlapping_page(size);
+            let mut guarded = std::vec![0xa5; size + 3];
+            for end in 0..payload.len() {
+                // Each input ends at its allocation boundary.
+                let truncated = payload[..end].to_vec();
+                assert!(decode_plain_tokens(&truncated, &mut guarded[1..size + 1]).is_err());
+                decode_plain_tokens(&payload, &mut guarded[1..size + 1]).unwrap();
+                assert_eq!(&guarded[1..size + 1], expected);
+                assert_eq!(guarded[0], 0xa5);
+                assert_eq!(&guarded[size + 1..], &[0xa5, 0xa5]);
+            }
+            for capacity in [0, 1, 2, 3, size - 1, size + 1] {
+                guarded.fill(0xa5);
+                assert!(decode_plain_tokens(&payload, &mut guarded[1..capacity + 1]).is_err());
+                assert_eq!(guarded[0], 0xa5);
+                assert!(guarded[capacity + 1..].iter().all(|&b| b == 0xa5));
+                decode_plain_tokens(&payload, &mut guarded[1..size + 1]).unwrap();
+                assert_eq!(&guarded[1..size + 1], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn independent_input_and_output_alignment() {
+        for size in [4096, 16384, MAX_PAGE_SIZE] {
+            let (payload, expected) = overlapping_page(size);
+            for input_offset in 0..8 {
+                let mut input = std::vec![0xa5; input_offset];
+                input.extend_from_slice(&payload);
+                for output_offset in 0..8 {
+                    let mut output = std::vec![0xa5; output_offset + size + 8];
+                    decode_plain_tokens(
+                        &input[input_offset..],
+                        &mut output[output_offset..output_offset + size],
+                    )
+                    .unwrap();
+                    assert_eq!(&output[output_offset..output_offset + size], expected);
+                    assert!(output[..output_offset].iter().all(|&b| b == 0xa5));
+                    assert!(output[output_offset + size..].iter().all(|&b| b == 0xa5));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn excessive_extensions_exhaust_the_page_budget() {
+        let mut literals = std::vec![255; MAX_PAGE_SIZE];
+        literals[0] = 0xf0;
+        let mut matches = std::vec![255; MAX_PAGE_SIZE];
+        matches[..4].copy_from_slice(b"\x1fx\x01\x00");
+        let mut output = std::vec![0xa5; MAX_PAGE_SIZE];
+        for payload in [&literals, &matches] {
+            assert_eq!(
+                decode_plain_tokens(payload, &mut output),
+                Err(DecodeError::OutputSize)
+            );
+        }
+    }
 }
