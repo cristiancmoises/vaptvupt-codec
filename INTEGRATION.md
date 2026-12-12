@@ -29,6 +29,23 @@ library or an interchangeable checkout of the broader VaptVupt application. A
 kernel adaptation belongs in vaptvupt-linux; Zupt does not require a kernel
 module to keep working.
 
+### Frame checksums from Rust
+
+The dependency-free `rust/xxh64` crate exposes the one-shot
+`vaptvupt_xxh64::hash(bytes: &[u8], seed: u64) -> u64` in `no_std`
+Rust. Hash the concatenated uncompressed contents of all blocks in a
+frame with seed zero and compare
+the result with the little-endian checksum in the frame footer. For BCJ
+frames use the data **before** applying the inverse filter. XXH64 detects
+accidental corruption. Authentication requires a separate mechanism.
+
+From the codec checkout, run `make rust-checksum-test` to compare the
+native C and Rust checksums in debug and optimized builds. The test
+includes inputs through 64 KiB, three seeds and unaligned slices. To run
+the crate's fixed vectors separately, use
+`cargo test --offline --manifest-path rust/xxh64/Cargo.toml`. The codec
+and its C streaming checksum continue to use the C implementation.
+
 ### Small independent one-shot inputs
 
 All three modes initialize only reachable hash roots through 4096 bytes.

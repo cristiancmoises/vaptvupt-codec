@@ -4,6 +4,9 @@ All notable changes to VaptVupt are documented in this file.
 
 ## 2.65.14 — In development
 
+- Add an optional `no_std` Rust implementation of one-shot XXH64 for
+  Rust consumers. Frame footers use seed zero.
+
 - Add a build option for applications with many independent FAST contexts
   of up to 4 KiB. A two-level position map reduces storage per context.
   The default build retains the dense map.

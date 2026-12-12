@@ -120,6 +120,27 @@ select `--codec vv-context-c0 --fixture random` (or `text` or `records`),
 use 301 samples and seven batches of at least 5 ms, and take the median
 of the five paired percentage changes.
 
+### One-shot checksum in C and Rust
+
+Median nanoseconds per XXH64 call, seed zero, on one warm, unaligned
+buffer. The Rust code used `rustc 1.98.1` at optimization level 3 and
+the C code used GCC 14.3 at `-O3` without LTO. Both ran inside the
+same x86-64 process on CPU 2. Each run used 32 batches of 1 MiB per
+implementation and input size, alternating which implementation ran
+first. The table pools three runs (96 batches per cell).
+
+| Input bytes | C (ns) | Rust (ns) |
+|---:|---:|---:|
+| 32 | 5.39 | 5.38 |
+| 256 | 16.35 | 16.63 |
+| 4096 | 216.88 | 222.17 |
+| 16384 | 859.73 | 864.73 |
+| 65536 | 3428.38 | 3430.06 |
+
+Run `taskset -c 2 make -s bench-rust-checksum` to emit one raw CSV run.
+The benchmark checks digest equality before timing. It measures only
+the checksum, excluding compression, frame validation and allocation.
+
 ## v2.65.13 one-shot and small-input measurements (2026-09-30)
 
 Canonical baseline: v2.65.12, `649f98bc904b85caaf428ab9afd0448544b58e3d`.

@@ -2,6 +2,8 @@
 /vaptvupt
 /build_obj/
 /build/
+/rust/xxh64/target/
+/rust/xxh64/Cargo.lock
 *.o
 *.orig
 *.gcda

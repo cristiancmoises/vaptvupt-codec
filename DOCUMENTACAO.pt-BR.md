@@ -12,6 +12,23 @@ Apache-2.0, com a opção adicional descrita em [COPYING.page](COPYING.page).
 O arquivo derivado de XXH64 mantém BSD-2-Clause. Consulte
 `LICENSE` e `NOTICE`.
 
+## Checksum de quadros em Rust
+
+O pacote `rust/xxh64` fornece a função
+`vaptvupt_xxh64::hash(bytes: &[u8], seed: u64) -> u64` em Rust
+`no_std`, sem dependências. Use a semente zero sobre o conteúdo
+descomprimido de todos os blocos do quadro, em sequência, e compare
+o resultado com o checksum little-endian
+no rodapé. Em quadros BCJ, o checksum é calculado **antes** do filtro
+inverso. XXH64 detecta corrupção acidental. A autenticação precisa de
+um mecanismo próprio.
+
+Na raiz do codec, `make rust-checksum-test` compara C e Rust com e sem
+otimização, em entradas de até 64 KiB, com três sementes e fatias
+desalinhadas. Para os vetores fixos do pacote, execute
+`cargo test --offline --manifest-path rust/xxh64/Cargo.toml`. O codec
+e o checksum incremental da API C continuam usando a implementação em C.
+
 ## Entradas independentes pequenas
 
 Até 4096 bytes, os três modos inicializam somente as posições de hash

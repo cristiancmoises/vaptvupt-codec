@@ -21,6 +21,10 @@ juntos até 640 KiB. Novos testes cobrem saídas pequenas, tamanhos excessivos
 e falhas na criação das threads. Consulte os [limites de integração](DOCUMENTACAO.pt-BR.md),
 as [medições](bench/COMPARISON.md) e o [escopo da verificação](FORMAL_AUDIT.md).
 
+Aplicações Rust podem usar a [implementação de XXH64 sem alocação](rust/xxh64)
+para calcular o checksum do rodapé de um quadro. O codificador, o
+decodificador e a API C continuam compilando com as ferramentas C do projeto.
+
 O novo [cabeçalho de páginas](include/vv_page.h) permite escolher entre
 GPL-2.0-only e Apache-2.0. [COPYING.page](COPYING.page) detalha o alcance
 da autorização. A [integração ao kernel](DOCUMENTACAO.pt-BR.md#prontidão-para-o-kernel-linux)

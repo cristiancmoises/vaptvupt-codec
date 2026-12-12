@@ -41,6 +41,8 @@ endif
 ARCH := $(shell uname -m)
 SIMD ?= 1
 SMALL_FAST_CONTEXT ?= 0
+RUSTC ?= rustc
+RUST_BUILD ?= build/rust
 ifeq ($(SMALL_FAST_CONTEXT),1)
 override CFLAGS += -DVV_SMALL_FAST_CONTEXT=1
 else ifneq ($(SMALL_FAST_CONTEXT),0)
@@ -155,6 +157,17 @@ $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN): $(CORE_HEADERS)
 .PHONY: all clean test python-test fuzz fuzz-libfuzzer test-fuzz fuzz-clean bench-update speed-update speed-baseline speed-profile run_roundtrip run_huffman bench check-debug perf pgo
 
 all: $(TARGET)
+
+.PHONY: rust-checksum-test bench-rust-checksum
+rust-checksum-test:
+	CC="$(CC)" RUSTC="$(RUSTC)" python3 tests/rust_xxh64_parity.py
+
+bench-rust-checksum:
+	@mkdir -p "$(RUST_BUILD)"
+	@$(CC) $(CFLAGS) -fno-lto -c src/vv_xxh64.c -o "$(RUST_BUILD)/checksum.o"
+	@$(RUSTC) --edition=2021 --crate-name vaptvupt_xxh64 --crate-type rlib -C opt-level=3 rust/xxh64/src/lib.rs -o "$(RUST_BUILD)/libvaptvupt_xxh64.rlib"
+	@$(RUSTC) --edition=2021 -C opt-level=3 bench/bench_checksum.rs --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" -C "link-arg=$(RUST_BUILD)/checksum.o" -o "$(RUST_BUILD)/bench_checksum"
+	@"$(RUST_BUILD)/bench_checksum"
 
 .PHONY: compact-context-test
 compact-context-test: $(TEST24_SRC) $(CORE_HEADERS)
