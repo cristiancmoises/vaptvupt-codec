@@ -224,8 +224,12 @@ class BuildModeTests(unittest.TestCase):
         self.assertEqual(RUNNER.codec_compile_flags("vv_encoder", False, "x86_64"), [])
         self.assertEqual(RUNNER.codec_compile_flags("vv_decoder", False, "aarch64"), [])
 
-    def test_full_matrix_has_216_profiles(self):
-        self.assertEqual(len(RUNNER.requested_profiles()), 216)
+    def test_full_matrix_includes_zstd_level_9(self):
+        profiles = RUNNER.requested_profiles()
+        self.assertEqual(len(profiles), 234)
+        for size in RUNNER.SIZES:
+            for fixture in RUNNER.FIXTURES:
+                self.assertIn((fixture, size, "zstd-context-9-c0"), profiles)
 
     def test_missing_sysfs_is_explicit(self):
         with tempfile.TemporaryDirectory(prefix="vv-cpu-test-") as directory:

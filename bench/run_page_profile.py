@@ -24,7 +24,8 @@ SIZES = (4096, 16384, 65536)
 FIXTURES = ("text", "records", "random", "repeating", "zero", "same-filled")
 CODECS = ("vv-oneshot-c0", "vv-oneshot-c1", "vv-context-c0", "vv-context-c1",
           "lz4-default", "lz4-extstate", "zstd-oneshot-1-c0", "zstd-oneshot-3-c0",
-          "zstd-context-1-c0", "zstd-context-1-c1", "zstd-context-3-c0", "zstd-context-3-c1")
+          "zstd-context-1-c0", "zstd-context-1-c1", "zstd-context-3-c0", "zstd-context-3-c1",
+          "zstd-context-9-c0")
 FIELDS = ("status", "fixture", "input_bytes", "page_index", "input_fnv1a64",
           "consumer_bypassed", "codec", "checksum", "phase", "sample", "iterations",
           "elapsed_ns", "ns_per_call", "compressed_bytes", "framing_bytes",
@@ -326,9 +327,7 @@ def main():
     parser.add_argument("--batch-samples", type=bounded(3, 31), default=7)
     parser.add_argument("--min-batch-ms", type=bounded(1, 100), default=10)
     parser.add_argument("--fixture", choices=("text", "records", "random", "repeating", "zero", "same-filled"))
-    parser.add_argument("--codec", choices=("vv-oneshot-c0", "vv-oneshot-c1", "vv-context-c0", "vv-context-c1",
-                                          "lz4-default", "lz4-extstate", "zstd-oneshot-1-c0", "zstd-oneshot-3-c0",
-                                          "zstd-context-1-c0", "zstd-context-1-c1", "zstd-context-3-c0", "zstd-context-3-c1"))
+    parser.add_argument("--codec", choices=CODECS)
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     args = parser.parse_args()
     if args.cpu is not None and hasattr(os, "sched_getaffinity") and args.cpu not in os.sched_getaffinity(0):

@@ -30,7 +30,8 @@ static const struct variant variants[] = {
     {"zstd-context-1-c0", ZSTD_CONTEXT, 1, 0},
     {"zstd-context-1-c1", ZSTD_CONTEXT, 1, 1},
     {"zstd-context-3-c0", ZSTD_CONTEXT, 3, 0},
-    {"zstd-context-3-c1", ZSTD_CONTEXT, 3, 1}
+    {"zstd-context-3-c1", ZSTD_CONTEXT, 3, 1},
+    {"zstd-context-9-c0", ZSTD_CONTEXT, 9, 0}
 };
 static const char *const fixtures[] = {"text", "records", "random", "repeating", "zero", "same-filled"};
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
