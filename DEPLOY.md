@@ -1,12 +1,12 @@
 # VaptVupt Codec — Release Procedure
 
-Current published release: v2.65.13. Copyright 2026 Cristian Cezar Moisés. First-party
+Current published release: v2.65.14. Copyright 2026 Cristian Cezar Moisés. First-party
 work is Apache-2.0; the XXH64-derived file remains BSD-2-Clause. See `LICENSE`
 and `NOTICE`.
 
-The [published v2.65.13 release](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13) already has a signed tag,
-source and Linux x86-64 CLI archives, a signed SHA-256 manifest, a release
-public key, and two benchmark CSVs. Updating documentation does not require
+The [published v2.65.14 release](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.14) has a signed tag,
+source and Linux x86-64 CLI archives, a signed SHA-256 manifest and the
+release public key. Updating documentation does not require
 rebuilding those assets or moving the tag.
 
 New release packages use `.zupt`. Existing `.tar.gz` assets from older

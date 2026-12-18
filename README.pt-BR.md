@@ -5,7 +5,7 @@ formato aberto e decodificadores de referência em Python e JavaScript que
 reproduzem byte a byte a saída padrão do codificador.
 
 **Código-fonte atual: 2.65.14** (branch `v260-master`).
-**Última versão com tag e downloads: [v2.65.13](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13).**
+**Última versão com tag e downloads: [v2.65.14](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.14).**
 
 Copyright 2026 Cristian Cezar Moisés. O codec, a CLI, os testes e a
 documentação de autoria própria são licenciados sob Apache-2.0. A implementação
@@ -20,7 +20,7 @@ O estimador de tamanho Huffman trata os casos de zero ou um símbolo antes
 de montar a árvore. Isso corrige um aviso da compilação estrita com GCC 13
 sem alterar a ordem das fusões nem os bytes nos casos comparados. O CI
 em Rust também verifica a leitura de quadros gerados pela CLI em C da 2.65.13.
-Veja o [histórico da 2.65.14](CHANGELOG.md#26514--in-development).
+Veja o [histórico da 2.65.14](CHANGELOG.md#v26514--reusable-fast-page-maps-and-rust-readers).
 
 O modo FAST reutiliza o mapa de posições sem compartilhar o histórico entre
 páginas. Em chamadas individuais de até 64 KiB, o mapa e a cadeia ocupam
@@ -253,10 +253,10 @@ usada. Não é um build de kernel nem uma aprovação dos limites de stack.
 
 ## Pacote do release
 
-A [release v2.65.13](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13) oferece dois pacotes Zupt sem criptografia:
+A [release v2.65.14](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.14) oferece dois pacotes Zupt sem criptografia:
 
-- `vaptvupt-codec-2.65.13-source.zupt`: código-fonte da tag Git assinada.
-- `vaptvupt-codec-2.65.13-linux-x86_64.zupt`: CLI escalar estática para Linux x86-64.
+- `vaptvupt-codec-2.65.14-source.zupt`: código-fonte da tag Git assinada.
+- `vaptvupt-codec-2.65.14-linux-x86_64.zupt`: CLI escalar estática para Linux x86-64.
 
 Valide `SHA256SUMS.asc` com a chave da release, depois de conferir a impressão
 digital da chave por uma fonte confiável, e compare o arquivo baixado com
@@ -266,17 +266,17 @@ ou ARM. Os arquivos `.tar.gz` de releases anteriores permanecem intactos.
 Com Zupt 5.2.9 ou mais recente, inspecione, valide e extraia o pacote assim:
 
 ```sh
-zupt list vaptvupt-codec-2.65.13-source.zupt
-zupt test vaptvupt-codec-2.65.13-source.zupt
-zupt extract -o ./vaptvupt-codec-2.65.13 \
-  vaptvupt-codec-2.65.13-source.zupt
+zupt list vaptvupt-codec-2.65.14-source.zupt
+zupt test vaptvupt-codec-2.65.14-source.zupt
+zupt extract -o ./vaptvupt-codec-2.65.14 \
+  vaptvupt-codec-2.65.14-source.zupt
 ```
 
 O comando equivalente para criar o pacote com compressão máxima é:
 
 ```sh
-zupt compress --vv -l 9 vaptvupt-codec-2.65.13-source.zupt \
-  vaptvupt-codec-2.65.13/
+zupt compress --vv -l 9 vaptvupt-codec-2.65.14-source.zupt \
+  vaptvupt-codec-2.65.14/
 ```
 
 O pacote não é criptografado. Confira a entrada em `SHA256SUMS` e a tag Git

@@ -1,6 +1,6 @@
 # Documentação técnica VaptVupt (pt-BR)
 
-Versão em desenvolvimento **2.65.14**. A última publicação é a **2.65.13**.
+Versão atual **2.65.14**, também a última publicação.
 Este guia resume integração,
 formato e limites de segurança em português; os documentos em inglês
 [FORMAT.md](FORMAT.md), [SECURITY.md](SECURITY.md) e [INTEGRATION.md](INTEGRATION.md)
@@ -345,9 +345,9 @@ e [envio de patches](https://docs.kernel.org/process/submitting-patches.html).
 
 Veja [SECURITY.md](SECURITY.md) para o threat model completo e
 [INTEGRATION.md](INTEGRATION.md) para recomendações de AEAD, streaming e
-multi-thread. A [release v2.65.13](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13) oferece
-`vaptvupt-codec-2.65.13-source.zupt` (fonte da tag assinada) e
-`vaptvupt-codec-2.65.13-linux-x86_64.zupt` (CLI escalar estática). Os dois
+multi-thread. A [release v2.65.14](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.14) oferece
+`vaptvupt-codec-2.65.14-source.zupt` (fonte da tag assinada) e
+`vaptvupt-codec-2.65.14-linux-x86_64.zupt` (CLI escalar estática). Os dois
 contêineres Zupt foram empacotados sem criptografia, com `--vv -l 9`.
 Valide a assinatura de `SHA256SUMS`, confira o hash do pacote, execute
 `zupt test` e extraia com `zupt extract -o DIRETÓRIO ARQUIVO.zupt`. Os

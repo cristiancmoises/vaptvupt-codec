@@ -11,7 +11,7 @@ remains canonical for the full legacy H/A/I/C entropy surface; Python retains
 limited A-tag coverage, while JavaScript intentionally omits legacy tags.
 
 **Current source: 2.65.14** (branch `v260-master`).
-**Latest tagged release and downloads: [v2.65.13](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13).**
+**Latest tagged release and downloads: [v2.65.14](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.14).**
 
 Copyright 2026 Cristian Cezar Moisés. The first-party codec
 library, CLI, tests, and documentation are licensed under Apache-2.0. The
@@ -23,7 +23,7 @@ The Huffman size estimator now handles the zero- and one-symbol cases before
 building its merge tree. This resolves a strict GCC 13 build warning without
 changing the estimator's merge order or the tested output bytes. The Rust CI
 also checks decoding against frames from the 2.65.13 C CLI. See the
-[2.65.14 changelog](CHANGELOG.md#26514--in-development) for scope and limits.
+[2.65.14 changelog](CHANGELOG.md#v26514--reusable-fast-page-maps-and-rust-readers) for scope and limits.
 
 FAST reuses its position map across independent pages and bounds the
 one-shot map and chain to 640 KiB for inputs up to 64 KiB. Short output
@@ -246,6 +246,11 @@ suite above.
 
 Recent releases, newest first:
 
+- **v2.65.14** — reuse the FAST position map across independent pages and
+  bound the one-shot map and chain to 640 KiB. Add allocation-free Rust XXH64
+  and a Rust reader for independent v1 FAST plain-token blocks, checked
+  against frames from the 2.65.13 and 2.65.14 C CLIs. The frame layout is
+  unchanged.
 - **v2.65.13** — bound small balanced/extreme match chains and avoid clearing
   unreachable roots, including extreme's first-block prepass. Add allocator
   failure/limit and exact streaming-byte-parity coverage. The tested frame
@@ -401,10 +406,10 @@ Fedora: `dnf install gcc make`. The build uses only the C standard library.
 
 ## Release package
 
-The [v2.65.13 release](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13) provides two unencrypted Zupt archives:
+The [v2.65.14 release](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.14) provides two unencrypted Zupt archives:
 
-- `vaptvupt-codec-2.65.13-source.zupt`: source from the signed Git tag.
-- `vaptvupt-codec-2.65.13-linux-x86_64.zupt`: static scalar Linux x86-64 CLI.
+- `vaptvupt-codec-2.65.14-source.zupt`: source from the signed Git tag.
+- `vaptvupt-codec-2.65.14-linux-x86_64.zupt`: static scalar Linux x86-64 CLI.
 
 Verify `SHA256SUMS.asc` against the published release key after checking its
 fingerprint independently, then check the downloaded archive against its
@@ -414,17 +419,17 @@ release. Existing `.tar.gz` assets from older releases remain unchanged.
 With Zupt 5.2.9 or later, inspect, verify, and extract a package as follows:
 
 ```sh
-zupt list vaptvupt-codec-2.65.13-source.zupt
-zupt test vaptvupt-codec-2.65.13-source.zupt
-zupt extract -o ./vaptvupt-codec-2.65.13 \
-  vaptvupt-codec-2.65.13-source.zupt
+zupt list vaptvupt-codec-2.65.14-source.zupt
+zupt test vaptvupt-codec-2.65.14-source.zupt
+zupt extract -o ./vaptvupt-codec-2.65.14 \
+  vaptvupt-codec-2.65.14-source.zupt
 ```
 
 For maintainers, maximum compression is selected explicitly:
 
 ```sh
-zupt compress --vv -l 9 vaptvupt-codec-2.65.13-source.zupt \
-  vaptvupt-codec-2.65.13/
+zupt compress --vv -l 9 vaptvupt-codec-2.65.14-source.zupt \
+  vaptvupt-codec-2.65.14/
 ```
 
 The release archive is not encrypted. Verify its `SHA256SUMS` entry and the

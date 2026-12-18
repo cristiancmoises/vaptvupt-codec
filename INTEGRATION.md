@@ -8,7 +8,7 @@ threat-model boundary. Numbers here point to measured data, not headline
 claims — see `bench/COMPARISON.md` for the page-sized one-shot API harness,
 paired encoder measurements, and separately labeled historical CLI/corpus data.
 
-Development tree **2.65.14**, last published release **2.65.13**.
+Current release **2.65.14**.
 The wire layout is unchanged from v2.65.10;
 valid encoded streams remain compatible. Malformed token extensions, offsets
 beyond the declared window, invalid ANS normalization and truncated Huffman

@@ -2,7 +2,7 @@
 
 All notable changes to VaptVupt are documented in this file.
 
-## 2.65.14 — In development
+## v2.65.14 — Reusable FAST page maps and Rust readers
 
 - Consolidate the duplicated balanced decode-speed fixture in the Sprint 6
   suite. Check decoded lengths and output bytes before accepting speed results;
