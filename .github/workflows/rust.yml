@@ -36,7 +36,13 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           rustc --version --verbose
       - name: Build reference CLI
-        run: make -C baseline -j2 SIMD=0
+        # GCC 13 with LTO reports a false stringop-overflow in the 2.65.13
+        # Huffman estimator; later sources make the bound explicit. Keep the
+        # reference flags and stop only that diagnostic from failing the build.
+        run: >-
+          make -C baseline -j2 SIMD=0
+          CFLAGS="-Wall -Wextra -Werror -Wno-error=stringop-overflow -Wno-unused-parameter
+          -O3 -flto -std=c11 -Iinclude -D_POSIX_C_SOURCE=199309L"
       - name: Check Rust checksum and token decoding
         run: make rust-checksum-test rust-tokens-test
       - name: Compare old and new frames and decoders
