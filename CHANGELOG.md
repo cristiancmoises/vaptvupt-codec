@@ -4,12 +4,19 @@ All notable changes to VaptVupt are documented in this file.
 
 ## 2.65.14 — In development
 
+- Consolidate the duplicated balanced decode-speed fixture in the Sprint 6
+  suite. Check decoded lengths and output bytes before accepting speed results;
+  retain the existing 500 MB/s and source-code 100 MB/s thresholds.
+
 - Decode independent v1 FAST plain-token blocks in Rust into caller-owned
   output up to 64 KiB, with explicit two-byte distances. Cross-version
   checks exercise the Rust reader with frames from both C CLI versions.
 
-- Add an optional `no_std` Rust implementation of one-shot XXH64 for
-  Rust consumers. Frame footers use seed zero.
+- Add allocation-free, one-shot and incremental XXH64 in Rust. A caller
+  can read the current checksum and continue updating the same state.
+  Frame footers use seed zero.
+- Add Zstd level 9 to the independent-page benchmark with reusable
+  contexts and checksums disabled.
 
 - Add a build option for applications with many independent FAST contexts
   of up to 4 KiB. A two-level position map reduces storage per context.

@@ -27,6 +27,7 @@ encode. Setup and the first call are timed separately.
 | Text | LZ4 | 1664.1 | 744.4 | 3197.9 | 5.67 | 6.44 |
 | Text | Zstd 1 | 828.5 | 230.1 | 733.3 | 18.88 | 26.60 |
 | Text | Zstd 3 | 781.9 | 272.1 | 970.0 | 15.32 | 23.00 |
+| Text | Zstd 9 | Not measured | — | — | — | — |
 | Records | FAST | 2191.9 | 199.8 | 3828.0 | 21.82 | 35.68 |
 | Records | LZ4 | 2164.3 | 958.7 | 13148.5 | 4.21 | 4.76 |
 | Records | Zstd 1 | 1758.8 | 315.1 | 2884.8 | 13.79 | 21.41 |
@@ -36,6 +37,18 @@ encode. Setup and the first call are timed separately.
 | Random | FAST | 4116.0 | 896.3 | 96551.4 | 3.98 | 16.40 |
 | Random | LZ4 | 4114.0 | 3393.9 | 84650.8 | 1.26 | 1.54 |
 | Random | Zstd 1 | 4106.0 | 1197.2 | 82335.0 | 3.51 | 5.63 |
+
+The December 12 run covered Zstd levels 1 and 3. To measure level 9 alongside
+the other reusable contexts on the same generated pages, run the command below
+from the repository root on Linux. The runner needs a C compiler, Python 3,
+`pkg-config`, and the LZ4 and Zstd development libraries. It records input
+fingerprints, checks decoded bytes, and reports timings for the selected CPU.
+
+```sh
+cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
+python3 bench/run_page_profile.py --run --scalar --size 4096 --fixture text \
+    --cpu "$cpu" --pages 8 --output ../page-results
+```
 
 LZ4 encoded faster on all four inputs. Zstd level 1 produced smaller outputs
 than FAST on all four. FAST decoded text faster than both Zstd levels and

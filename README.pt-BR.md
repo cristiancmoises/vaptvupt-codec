@@ -22,8 +22,13 @@ e falhas na criação das threads. Consulte os [limites de integração](DOCUMEN
 as [medições](bench/COMPARISON.md) e o [escopo da verificação](FORMAL_AUDIT.md).
 
 Aplicações Rust podem [decodificar páginas FAST com tokens simples](rust/plain-tokens)
-e [calcular o checksum XXH64](rust/xxh64) sem alocar memória. A biblioteca
-C e a CLI continuam compilando com as ferramentas C do projeto.
+e [calcular o checksum XXH64](rust/xxh64) sem alocar memória. Para processar dados em partes, inicialize com
+`Xxh64::new(0)`, chame `update` para cada parte e leia o checksum com `digest`.
+Execute `make rust-checksum-test rust-tokens-test` para verificar os componentes
+Rust e `make test` para testar o codec C e as ferramentas de referência.
+
+Na compilação otimizada com Clang de 13 de dezembro, passaram as 40 verificações
+dos três programas de teste em C `test_sprint6`, `test_sprint7` e `test_sprint16`.
 
 O novo [cabeçalho de páginas](include/vv_page.h) permite escolher entre
 GPL-2.0-only e Apache-2.0. [COPYING.page](COPYING.page) detalha o alcance
@@ -44,10 +49,11 @@ O teste compara 201 pares de quadros e lê cada saída com as duas versões.
 | LZ4 | 1664,1 | 744,4 | 3197,9 |
 | Zstd nível 1 | 828,5 | 230,1 | 733,3 |
 | Zstd nível 3 | 781,9 | 272,1 | 970,0 |
+| Zstd nível 9 | Sem medição | — | — |
 
 Neste teste sintético, o FAST levou 26,8% menos tempo para comprimir
 que na versão 2.65.13. O LZ4 comprimiu mais rápido e o Zstd nível 3 gerou
-os menores arquivos. Usamos o VaptVupt escalar, o LZ4 em blocos sem
+os menores arquivos entre os níveis medidos. Usamos o VaptVupt escalar, o LZ4 em blocos sem
 cabeçalho e todos os codecs sem checksum. Consulte os [resultados por
 tamanho de página e as condições do teste](bench/COMPARISON.md).
 
@@ -224,6 +230,13 @@ do encadeamento. Consulte a [documentação técnica](DOCUMENTACAO.pt-BR.md)
 antes de aceitar dados não confiáveis.
 
 `make clean && make SIMD=0` desativa intrinsics e dispatch SIMD do codec.
+
+As suites Sprint 6 e Sprint 16 mantêm limites de decodificação de 500 MB/s
+e 100 MB/s nos respectivos fixtures, além de conferir comprimentos e bytes
+decodificados. Meça a velocidade com um build otimizado; sanitizadores e
+disputa por CPU podem reprovar esses limites. Preserve essas falhas e relate
+as verificações de correção e as medições otimizadas separadamente.
+
 `make scalar-test` compila o núcleo com registradores gerais em x86-64/AArch64
 e executa onze suites em userspace; a biblioteca C do sistema continua sendo
 usada. Não é um build de kernel nem uma aprovação dos limites de stack.

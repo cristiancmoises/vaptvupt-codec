@@ -26,7 +26,12 @@ and the [verification scope](FORMAL_AUDIT.md).
 
 Rust applications can [decode plain-token FAST pages](rust/plain-tokens)
 and [compute the XXH64 frame checksum](rust/xxh64) without allocating
-memory. The C library and CLI still build with the project's C toolchain.
+memory. For streaming input, call `Xxh64::new(0)`, `update` for each chunk,
+and `digest` to read the checksum. Run `make rust-checksum-test rust-tokens-test`
+to check the Rust components and `make test` for the C codec and reference tools.
+
+The December 13 optimized Clang run passed all 40 checks in the three C
+test programs `test_sprint6`, `test_sprint7` and `test_sprint16`.
 
 The new [page helper](include/vv_page.h) is available under GPL-2.0-only
 or Apache-2.0. [COPYING.page](COPYING.page) explains the scope of the
@@ -41,9 +46,10 @@ still requires provenance review and a tested backend.
 | LZ4 | 1664.1 | 744.4 | 3197.9 |
 | Zstd level 1 | 828.5 | 230.1 | 733.3 |
 | Zstd level 3 | 781.9 | 272.1 | 970.0 |
+| Zstd level 9 | Not measured | — | — |
 
 FAST took 26.8% less time per encode than 2.65.13 in this synthetic
-test. LZ4 encoded fastest and Zstd level 3 produced the smallest frames.
+test. LZ4 encoded fastest and Zstd level 3 produced the smallest frames among the measured levels.
 VaptVupt used the scalar build. All checksums were off. LZ4 used raw
 blocks. See [all page sizes and test conditions](bench/COMPARISON.md).
 
@@ -571,6 +577,12 @@ a present checksum before applying the selected inverse once; without a
 checksum they apply it once after the final block.
 
 ## Testing
+
+The Sprint 6 and Sprint 16 suites retain absolute decode-speed gates of
+500 MB/s and 100 MB/s on their respective fixtures. They also check decoded
+lengths and bytes. Measure speed with an optimized build; sanitizer overhead
+and shared CPU contention can fail these gates. Preserve such failures and
+report correctness checks and optimized timing results separately.
 
 To build without codec SIMD intrinsics or runtime dispatch, use
 `make clean && make SIMD=0`. `make scalar-test` separately compiles the core
