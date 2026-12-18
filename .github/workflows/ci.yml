@@ -102,7 +102,9 @@ jobs:
         # If the fixtures couldn't be downloaded, skip with a pass — the
         # check is best-effort against the network. The wire-format
         # invariant is also covered by tests/bench_gate.py's byte-exact
-        # baseline gate.
+        # baseline gate. The script uses an associative array, so it needs
+        # bash rather than the container's default sh.
+        shell: bash
         run: |
           if [ ! -f /tmp/silesia/dickens ]; then
             echo "Silesia fixtures unavailable; skipping wire-format check (covered by bench_gate.py)."
