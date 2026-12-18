@@ -16,7 +16,9 @@ All notable changes to VaptVupt are documented in this file.
   can read the current checksum and continue updating the same state.
   Frame footers use seed zero.
 - Add Zstd level 9 to the independent-page benchmark with reusable
-  contexts and checksums disabled.
+  contexts and checksums disabled. Re-measure the 4 KiB table with Zstd
+  levels 1, 3 and 9 for every input. FAST text decoding fell from 2416.5
+  to 1087.2 MB/s when the cohort grew from 8 to 64 distinct pages.
 
 - Add a build option for applications with many independent FAST contexts
   of up to 4 KiB. A two-level position map reduces storage per context.

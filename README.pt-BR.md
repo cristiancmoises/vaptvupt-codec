@@ -41,19 +41,22 @@ compilações confiáveis, execute
 `python3 tests/version_parity.py /caminho/2.65.13/vaptvupt ./vaptvupt`.
 O teste compara 201 pares de quadros e lê cada saída com as duas versões.
 
-### Contextos reutilizados com texto de 4 KiB (2.65.14 em desenvolvimento, 12/12/2026)
+### Contextos reutilizados com texto de 4 KiB (2.65.14 em desenvolvimento, 18/12/2026)
 
 | Codec | Média em bytes | Compressão em MB/s | Descompressão em MB/s |
 |---|---:|---:|---:|
-| VaptVupt FAST | 1419,0 | 198,6 | 2370,4 |
-| LZ4 | 1664,1 | 744,4 | 3197,9 |
-| Zstd nível 1 | 828,5 | 230,1 | 733,3 |
-| Zstd nível 3 | 781,9 | 272,1 | 970,0 |
-| Zstd nível 9 | Sem medição | — | — |
+| VaptVupt FAST | 1419,0 | 214,8 | 2416,5 |
+| LZ4 | 1664,1 | 775,7 | 3501,8 |
+| Zstd nível 1 | 828,5 | 222,6 | 747,5 |
+| Zstd nível 3 | 781,9 | 267,5 | 1002,2 |
+| Zstd nível 9 | 699,6 | 28,7 | 1057,1 |
 
-Neste teste sintético, o FAST levou 26,8% menos tempo para comprimir
-que na versão 2.65.13. O LZ4 comprimiu mais rápido e o Zstd nível 3 gerou
-os menores arquivos entre os níveis medidos. Usamos o VaptVupt escalar, o LZ4 em blocos sem
+Em 12/12, neste teste sintético, o FAST levou 26,8% menos tempo para
+comprimir que na versão 2.65.13. O LZ4 comprimiu mais rápido e o Zstd
+nível 9 gerou os menores arquivos, mas comprimiu a 28,7 MB/s. Esses
+conjuntos repetem oito páginas; com 64 páginas distintas o FAST
+descomprimiu texto a 1087,2 MB/s, ainda à frente dos três níveis do
+Zstd. Usamos o VaptVupt escalar, o LZ4 em blocos sem
 cabeçalho e todos os codecs sem checksum. Consulte os [resultados por
 tamanho de página e as condições do teste](bench/COMPARISON.md).
 

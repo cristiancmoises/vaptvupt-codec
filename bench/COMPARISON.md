@@ -14,49 +14,79 @@ context for independent pages. With 4 KiB text, median batch time fell from
 32.41 µs. Context reuse amortizes the position-map clear over 16 pages at
 4 KiB. At 64 KiB every page still needs a clear.
 
-### 4 KiB synthetic pages, reusable contexts
+### 4 KiB synthetic pages, reusable contexts (re-measured 2026-12-18)
 
-Each row reports mean encoded bytes, decimal MB/s of original input and
-individual encode latency in µs. FAST and Zstd include frames with checksums
-off. LZ4 uses raw blocks with external state. Reset is included in each
-encode. Setup and the first call are timed separately.
+The table was re-measured on December 18 to add Zstd levels 3 and 9 for
+every input. Each cohort has eight generated pages; mean sizes match the
+December 12 run exactly. Each row reports mean encoded bytes, decimal MB/s
+of original input and individual encode latency in µs. FAST and Zstd
+include frames with checksums off. LZ4 uses raw blocks with external state.
+Reset is included in each encode. Setup and the first call are timed
+separately. The run used GCC 14.3.0, scalar VaptVupt, LZ4 1.10.0 and Zstd
+1.5.7 on a Core i7-13700HX under Linux 7.3.8, pinned to CPU 2, which was
+shared with normal desktop activity.
 
 | Input | Codec | Bytes | Encode MB/s | Decode MB/s | p50 µs | p99 µs |
 |---|---|---:|---:|---:|---:|---:|
-| Text | FAST | 1419.0 | 198.6 | 2370.4 | 21.69 | 54.41 |
-| Text | LZ4 | 1664.1 | 744.4 | 3197.9 | 5.67 | 6.44 |
-| Text | Zstd 1 | 828.5 | 230.1 | 733.3 | 18.88 | 26.60 |
-| Text | Zstd 3 | 781.9 | 272.1 | 970.0 | 15.32 | 23.00 |
-| Text | Zstd 9 | Not measured | — | — | — | — |
-| Records | FAST | 2191.9 | 199.8 | 3828.0 | 21.82 | 35.68 |
-| Records | LZ4 | 2164.3 | 958.7 | 13148.5 | 4.21 | 4.76 |
-| Records | Zstd 1 | 1758.8 | 315.1 | 2884.8 | 13.79 | 21.41 |
-| Repeating | FAST | 88.0 | 4653.2 | 7126.2 | 0.49 | 9.26 |
-| Repeating | LZ4 | 69.0 | 13318.5 | 7010.0 | 0.30 | 0.46 |
-| Repeating | Zstd 1 | 62.0 | 2476.3 | 5809.1 | 1.46 | 1.60 |
-| Random | FAST | 4116.0 | 896.3 | 96551.4 | 3.98 | 16.40 |
-| Random | LZ4 | 4114.0 | 3393.9 | 84650.8 | 1.26 | 1.54 |
-| Random | Zstd 1 | 4106.0 | 1197.2 | 82335.0 | 3.51 | 5.63 |
+| Text | FAST | 1419.0 | 214.8 | 2416.5 | 19.67 | 30.68 |
+| Text | LZ4 | 1664.1 | 775.7 | 3501.8 | 5.36 | 5.52 |
+| Text | Zstd 1 | 828.5 | 222.6 | 747.5 | 18.78 | 24.81 |
+| Text | Zstd 3 | 781.9 | 267.5 | 1002.2 | 17.12 | 17.98 |
+| Text | Zstd 9 | 699.6 | 28.7 | 1057.1 | 141.50 | 175.48 |
+| Records | FAST | 2191.9 | 203.9 | 3863.6 | 25.36 | 32.67 |
+| Records | LZ4 | 2164.2 | 1029.9 | 14201.6 | 3.97 | 4.26 |
+| Records | Zstd 1 | 1758.8 | 316.0 | 3150.4 | 13.01 | 13.39 |
+| Records | Zstd 3 | 1758.8 | 259.0 | 2991.3 | 15.75 | 17.36 |
+| Records | Zstd 9 | 1757.8 | 78.9 | 3121.4 | 54.73 | 64.19 |
+| Repeating | FAST | 88.0 | 4510.4 | 7072.0 | 0.48 | 7.21 |
+| Repeating | LZ4 | 69.0 | 13827.8 | 7533.5 | 0.34 | 0.57 |
+| Repeating | Zstd 1 | 62.0 | 2906.6 | 7041.6 | 1.45 | 1.58 |
+| Repeating | Zstd 3 | 62.0 | 3082.7 | 6723.3 | 1.35 | 1.41 |
+| Repeating | Zstd 9 | 62.0 | 2131.3 | 7033.0 | 2.30 | 2.38 |
+| Random | FAST | 4116.0 | 991.5 | 109206.3 | 3.72 | 11.25 |
+| Random | LZ4 | 4114.0 | 3618.9 | 90174.6 | 1.24 | 1.29 |
+| Random | Zstd 1 | 4106.0 | 1302.6 | 87026.7 | 3.26 | 3.62 |
+| Random | Zstd 3 | 4106.0 | 917.4 | 86962.1 | 4.80 | 4.87 |
+| Random | Zstd 9 | 4106.0 | 171.3 | 87401.8 | 24.04 | 26.52 |
 
-The December 12 run covered Zstd levels 1 and 3. To measure level 9 alongside
-the other reusable contexts on the same generated pages, run the command below
-from the repository root on Linux. The runner needs a C compiler, Python 3,
-`pkg-config`, and the LZ4 and Zstd development libraries. It records input
-fingerprints, checks decoded bytes, and reports timings for the selected CPU.
+Zstd level 9 produced the smallest text frames, 10.5% smaller than Zstd
+level 3, but encoded text at 28.7 MB/s. On records, repeating and random
+pages its sizes were within one byte of levels 1 and 3.
+
+#### Cohort size changes FAST decode speed
+
+Eight pages repeat often, which probably lets the CPU predict their
+decode branches; this cause was not profiled. With 64 distinct pages per cohort and otherwise identical
+settings, FAST text decoding fell from 2416.5 to 1087.2 MB/s (16 pages:
+1495.0 MB/s, GCC 16.2 build). The other codecs changed much less:
+
+| 4 KiB text, 64 pages | Bytes | Encode MB/s | Decode MB/s |
+|---|---:|---:|---:|
+| FAST | 1428.2 | 192.3 | 1087.2 |
+| LZ4 | 1668.9 | 732.8 | 3281.6 |
+| Zstd 1 | 831.4 | 226.0 | 667.4 |
+| Zstd 3 | 785.4 | 248.0 | 950.5 |
+| Zstd 9 | 700.9 | 27.1 | 991.2 |
+
+FAST still decoded text faster than all three Zstd levels with 64 pages,
+but by a much smaller margin. Records decoding fell only 0.7%. Measure
+with a cohort that resembles the intended page stream. To reproduce one
+row, run from the repository root on Linux with a C compiler, Python 3,
+`pkg-config`, and the LZ4 and Zstd development libraries:
 
 ```sh
-cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
-python3 bench/run_page_profile.py --run --scalar --size 4096 --fixture text \
-    --cpu "$cpu" --pages 8 --output ../page-results
+python3 bench/run_page_profile.py --run --scalar --cpu 2 --size 4096 \
+    --fixture text --codec zstd-context-9-c0 --pages 8 --samples 101 \
+    --batch-samples 7 --min-batch-ms 10 --output ../page-results
 ```
 
 LZ4 encoded faster on all four inputs. Zstd level 1 produced smaller outputs
-than FAST on all four. FAST decoded text faster than both Zstd levels and
-encoded repeating data faster than Zstd level 1. All eight random pages
+than FAST on all four. FAST decoded text faster than all three Zstd levels and
+encoded repeating data faster than each of them. All eight random pages
 expanded with each codec. Decoding these pages mostly measures warm copies.
 Zero and same-filled controls are excluded because a consumer can bypass them.
 
-For 4 KiB text, FAST setup took 55 ns at the median and the first encode
+In the December 12 run, for 4 KiB text, FAST setup took 55 ns at the median and the first encode
 took 28.24 µs. With XXH64 enabled, mean size rose to 1431 bytes and decode
 throughput was 2073.5 MB/s. The caller-owned contexts for 4, 16 and 64 KiB
 required 537800, 574712 and 722361 bytes on this build, before allocator

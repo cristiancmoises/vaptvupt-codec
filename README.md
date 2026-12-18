@@ -38,19 +38,21 @@ or Apache-2.0. [COPYING.page](COPYING.page) explains the scope of the
 additional permission. [Kernel integration](INTEGRATION.md#linux-kernel-readiness)
 still requires provenance review and a tested backend.
 
-### Reused contexts on 4 KiB text (2.65.14 development, 2026-12-12)
+### Reused contexts on 4 KiB text (2.65.14 development, 2026-12-18)
 
 | Codec | Mean bytes | Encode MB/s | Decode MB/s |
 |---|---:|---:|---:|
-| VaptVupt FAST | 1419.0 | 198.6 | 2370.4 |
-| LZ4 | 1664.1 | 744.4 | 3197.9 |
-| Zstd level 1 | 828.5 | 230.1 | 733.3 |
-| Zstd level 3 | 781.9 | 272.1 | 970.0 |
-| Zstd level 9 | Not measured | — | — |
+| VaptVupt FAST | 1419.0 | 214.8 | 2416.5 |
+| LZ4 | 1664.1 | 775.7 | 3501.8 |
+| Zstd level 1 | 828.5 | 222.6 | 747.5 |
+| Zstd level 3 | 781.9 | 267.5 | 1002.2 |
+| Zstd level 9 | 699.6 | 28.7 | 1057.1 |
 
-FAST took 26.8% less time per encode than 2.65.13 in this synthetic
-test. LZ4 encoded fastest and Zstd level 3 produced the smallest frames among the measured levels.
-VaptVupt used the scalar build. All checksums were off. LZ4 used raw
+On December 12, FAST took 26.8% less time per encode than 2.65.13 in
+this synthetic test. LZ4 encoded fastest and Zstd level 9 produced the
+smallest frames, but encoded at 28.7 MB/s. These cohorts repeat eight
+pages; with 64 distinct pages FAST decoded text at 1087.2 MB/s, still
+ahead of the three Zstd levels. VaptVupt used the scalar build. All checksums were off. LZ4 used raw
 blocks. See [all page sizes and test conditions](bench/COMPARISON.md).
 
 An [optional smaller context](INTEGRATION.md#caller-owned-fast-contexts-development-api)
