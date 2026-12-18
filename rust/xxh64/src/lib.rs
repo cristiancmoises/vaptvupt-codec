@@ -4,6 +4,8 @@
 
 //! Allocation-free XXH64 checksum compatible with the codec's frame checksum.
 //!
+//! XXH64 detects accidental corruption. It provides no message authentication.
+//!
 //! Derived from xxHash, copyright (c) 2012–2021 Yann Collet. See LICENSE
 //! in this crate for the BSD-2-Clause terms and the upstream notice.
 //!
@@ -39,40 +41,108 @@ fn read_u32(input: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(input[offset..offset + 4].try_into().expect("bounded chunk"))
 }
 
-/// Compute XXH64 over a byte slice with the supplied seed.
-///
-/// This is a checksum, not a cryptographic authenticator. Empty input is
-/// supported without a special pointer or allocation.
-pub fn hash(input: &[u8], seed: u64) -> u64 {
-    let mut offset = 0;
-    let mut hash;
+fn initial_lanes(seed: u64) -> [u64; 4] {
+    [
+        seed.wrapping_add(P1).wrapping_add(P2),
+        seed.wrapping_add(P2),
+        seed,
+        seed.wrapping_sub(P1),
+    ]
+}
 
-    if input.len() >= 32 {
-        let mut v1 = seed.wrapping_add(P1).wrapping_add(P2);
-        let mut v2 = seed.wrapping_add(P2);
-        let mut v3 = seed;
-        let mut v4 = seed.wrapping_sub(P1);
-        while input.len() - offset >= 32 {
-            v1 = round(v1, read_u64(input, offset));
-            v2 = round(v2, read_u64(input, offset + 8));
-            v3 = round(v3, read_u64(input, offset + 16));
-            v4 = round(v4, read_u64(input, offset + 24));
-            offset += 32;
+#[inline]
+fn absorb(lanes: &mut [u64; 4], stripe: &[u8; 32]) {
+    for (i, lane) in lanes.iter_mut().enumerate() {
+        *lane = round(*lane, read_u64(stripe, i * 8));
+    }
+}
+
+fn merge_lanes(lanes: [u64; 4]) -> u64 {
+    let [a, b, c, d] = lanes;
+    let hash = a
+        .rotate_left(1)
+        .wrapping_add(b.rotate_left(7))
+        .wrapping_add(c.rotate_left(12))
+        .wrapping_add(d.rotate_left(18));
+    lanes.into_iter().fold(hash, merge_round)
+}
+
+/// Compute XXH64 over one slice. Use seed zero for a VaptVupt frame.
+pub fn hash(mut input: &[u8], seed: u64) -> u64 {
+    let len = input.len() as u64;
+    let base = if input.len() >= 32 {
+        let mut lanes = initial_lanes(seed);
+        while let Some((stripe, rest)) = input.split_first_chunk::<32>() {
+            absorb(&mut lanes, stripe);
+            input = rest;
         }
-        hash = v1
-            .rotate_left(1)
-            .wrapping_add(v2.rotate_left(7))
-            .wrapping_add(v3.rotate_left(12))
-            .wrapping_add(v4.rotate_left(18));
-        hash = merge_round(hash, v1);
-        hash = merge_round(hash, v2);
-        hash = merge_round(hash, v3);
-        hash = merge_round(hash, v4);
+        merge_lanes(lanes)
     } else {
-        hash = seed.wrapping_add(P5);
+        seed.wrapping_add(P5)
+    };
+    finish(base.wrapping_add(len), input)
+}
+
+/// Incremental XXH64 for a frame supplied in chunks. The state owns its
+/// partial stripe, so callers can immediately reuse each input buffer.
+pub struct Xxh64 {
+    seed: u64,
+    lanes: [u64; 4],
+    tail: [u8; 32],
+    len: u64,
+    has_stripe: bool,
+}
+
+impl Xxh64 {
+    /// Start a checksum with the given seed. VaptVupt frames use zero.
+    pub fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            lanes: initial_lanes(seed),
+            tail: [0; 32],
+            len: 0,
+            has_stripe: false,
+        }
     }
 
-    hash = hash.wrapping_add(input.len() as u64);
+    /// Append the next chunk. An empty slice leaves the state unchanged.
+    pub fn update(&mut self, mut input: &[u8]) {
+        let pending = (self.len % 32) as usize;
+        self.len = self.len.wrapping_add(input.len() as u64);
+        if pending != 0 {
+            let fill = input.len().min(32 - pending);
+            self.tail[pending..pending + fill].copy_from_slice(&input[..fill]);
+            if pending + fill < 32 {
+                return;
+            }
+            absorb(&mut self.lanes, &self.tail);
+            self.has_stripe = true;
+            input = &input[fill..];
+        }
+        while let Some((stripe, rest)) = input.split_first_chunk::<32>() {
+            absorb(&mut self.lanes, stripe);
+            self.has_stripe = true;
+            input = rest;
+        }
+        self.tail[..input.len()].copy_from_slice(input);
+    }
+
+    /// Return the checksum of the bytes seen so far. Further updates are valid.
+    pub fn digest(&self) -> u64 {
+        let base = if self.has_stripe {
+            merge_lanes(self.lanes)
+        } else {
+            self.seed.wrapping_add(P5)
+        };
+        finish(
+            base.wrapping_add(self.len),
+            &self.tail[..(self.len % 32) as usize],
+        )
+    }
+}
+
+fn finish(mut hash: u64, input: &[u8]) -> u64 {
+    let mut offset = 0;
     while input.len() - offset >= 8 {
         let lane = read_u64(input, offset)
             .wrapping_mul(P2)
