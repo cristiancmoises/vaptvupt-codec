@@ -27,7 +27,7 @@ jobs:
         sanitizer: [address, undefined]
     steps:
       - name: Install toolchain
-        run: apt-get update && apt-get install -y --no-install-recommends clang make python3 ca-certificates llvm
+        run: apt-get update && apt-get install -y --no-install-recommends clang libclang-rt-18-dev make python3 ca-certificates llvm
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -109,7 +109,7 @@ jobs:
     container: ubuntu:24.04
     steps:
       - name: Install toolchain
-        run: apt-get update && apt-get install -y --no-install-recommends gcc make python3 ca-certificates
+        run: apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev make python3 ca-certificates
       - name: Checkout
         uses: actions/checkout@v4
       - name: Build
@@ -126,7 +126,7 @@ jobs:
     container: ubuntu:24.04
     steps:
       - name: Install toolchain
-        run: apt-get update && apt-get install -y --no-install-recommends gcc make python3 ca-certificates
+        run: apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev make python3 ca-certificates
       - name: Checkout
         uses: actions/checkout@v4
       - name: Build

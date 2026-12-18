@@ -19,35 +19,33 @@ jobs:
           - distro: ubuntu
             container: ubuntu:24.04
             cc: gcc
-            install: apt-get update && apt-get install -y --no-install-recommends gcc make python3 ca-certificates
+            install: apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev make python3 ca-certificates
           - distro: ubuntu
             container: ubuntu:24.04
             cc: clang
-            install: apt-get update && apt-get install -y --no-install-recommends clang make python3 ca-certificates
+            install: apt-get update && apt-get install -y --no-install-recommends clang libclang-rt-18-dev make python3 ca-certificates
           - distro: arch
             container: archlinux:latest
             cc: gcc
-            install: pacman -Sy --noconfirm gcc make python
+            install: pacman -Sy --noconfirm gcc make python diffutils
           - distro: fedora
             container: fedora:latest
             cc: gcc
-            install: dnf install -y gcc make python3
+            install: dnf install -y gcc make python3 diffutils
     container:
       image: ${{ matrix.container }}
+    env:
+      CC: ${{ matrix.cc }}
     steps:
       - name: Install toolchain
         run: ${{ matrix.install }}
       - name: Checkout
         uses: actions/checkout@v4
       - name: Build (CC=${{ matrix.cc }}, -Werror default)
-        env:
-          CC: ${{ matrix.cc }}
         run: make
       - name: Run tests
         run: make test
       - name: Build perf target (march=native)
-        env:
-          CC: ${{ matrix.cc }}
         run: make clean && make perf
       - name: Run tests against perf binary
         run: make test
@@ -59,7 +57,7 @@ jobs:
     container: ubuntu:24.04
     steps:
       - name: Install toolchain
-        run: apt-get update && apt-get install -y --no-install-recommends clang make python3 ca-certificates
+        run: apt-get update && apt-get install -y --no-install-recommends clang libclang-rt-18-dev make python3 ca-certificates
       - name: Checkout
         uses: actions/checkout@v4
       - name: Build with ASan + UBSan
@@ -88,7 +86,7 @@ jobs:
     container: ubuntu:24.04
     steps:
       - name: Install toolchain
-        run: apt-get update && apt-get install -y --no-install-recommends gcc make python3 curl ca-certificates xz-utils
+        run: apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev make python3 curl ca-certificates xz-utils
       - name: Checkout
         uses: actions/checkout@v4
       - name: Build
@@ -162,7 +160,7 @@ jobs:
     container: ubuntu:24.04
     steps:
       - name: Install toolchain
-        run: apt-get update && apt-get install -y --no-install-recommends clang make python3 ca-certificates
+        run: apt-get update && apt-get install -y --no-install-recommends clang libclang-rt-18-dev make python3 ca-certificates
       - name: Checkout
         uses: actions/checkout@v4
       - name: Build with libFuzzer
