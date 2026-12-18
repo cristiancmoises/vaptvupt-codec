@@ -4,7 +4,8 @@ Codec de compressão LZ + tANS em C11, sem dependências de runtime de terceiros
 formato aberto e decodificadores de referência em Python e JavaScript que
 reproduzem byte a byte a saída padrão do codificador.
 
-Versão estável **2.65.13** · Em desenvolvimento **2.65.14**.
+**Código-fonte atual: 2.65.14** (branch `v260-master`).
+**Última versão com tag e downloads: [v2.65.13](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13).**
 
 Copyright 2026 Cristian Cezar Moisés. O codec, a CLI, os testes e a
 documentação de autoria própria são licenciados sob Apache-2.0. A implementação
@@ -13,7 +14,13 @@ derivada de XXH64 preserva a licença BSD-2-Clause; consulte `NOTICE`.
 Leia também a [documentação técnica em português](DOCUMENTACAO.pt-BR.md) e a
 [documentação normativa em inglês](FORMAT.md). **[English README](README.md)**.
 
-## Mudanças em teste
+## O que mudou na 2.65.14
+
+O estimador de tamanho Huffman trata os casos de zero ou um símbolo antes
+de montar a árvore. Isso corrige um aviso da compilação estrita com GCC 13
+sem alterar a ordem das fusões nem os bytes nos casos comparados. O CI
+em Rust também verifica a leitura de quadros gerados pela CLI em C da 2.65.13.
+Veja o [histórico da 2.65.14](CHANGELOG.md#26514--in-development).
 
 O modo FAST reutiliza o mapa de posições sem compartilhar o histórico entre
 páginas. Em chamadas individuais de até 64 KiB, o mapa e a cadeia ocupam

@@ -10,13 +10,20 @@ byte-identical output and sanitizer-clean corrupt-input handling. The C decoder
 remains canonical for the full legacy H/A/I/C entropy surface; Python retains
 limited A-tag coverage, while JavaScript intentionally omits legacy tags.
 
-Stable release **2.65.13** · Development **2.65.14**.
+**Current source: 2.65.14** (branch `v260-master`).
+**Latest tagged release and downloads: [v2.65.13](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.13).**
 
 Copyright 2026 Cristian Cezar Moisés. The first-party codec
 library, CLI, tests, and documentation are licensed under Apache-2.0. The
 XXH64-derived implementation retains its BSD-2-Clause notice; see `NOTICE`.
 
-## Changes under test
+## What's new in 2.65.14
+
+The Huffman size estimator now handles the zero- and one-symbol cases before
+building its merge tree. This resolves a strict GCC 13 build warning without
+changing the estimator's merge order or the tested output bytes. The Rust CI
+also checks decoding against frames from the 2.65.13 C CLI. See the
+[2.65.14 changelog](CHANGELOG.md#26514--in-development) for scope and limits.
 
 FAST reuses its position map across independent pages and bounds the
 one-shot map and chain to 640 KiB for inputs up to 64 KiB. Short output
