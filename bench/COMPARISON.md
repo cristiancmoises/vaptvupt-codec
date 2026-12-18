@@ -55,10 +55,24 @@ pages its sizes were within one byte of levels 1 and 3.
 
 #### Cohort size changes FAST decode speed
 
-Eight pages repeat often, which probably lets the CPU predict their
-decode branches; this cause was not profiled. With 64 distinct pages per cohort and otherwise identical
-settings, FAST text decoding fell from 2416.5 to 1087.2 MB/s (16 pages:
-1495.0 MB/s, GCC 16.2 build). The other codecs changed much less:
+With 64 distinct pages per cohort and otherwise identical settings, FAST
+text decoding fell from 2416.5 to 1087.2 MB/s (16 pages: 1495.0 MB/s,
+GCC 16.2 build). Eight pages repeat often enough for the CPU to predict
+their decode branches. A user-space `perf record` of the GCC 14.3 binary
+on CPU 2 counted branch mispredictions per thousand instructions in the
+benchmark's `decode` wrapper, into which LTO inlined the codec decoder,
+and in the scalar match copy:
+
+| Distinct text pages | `decode` | `copy_match_scalar` |
+|---:|---:|---:|
+| 1 | 0.07 | 0.01 |
+| 8 | 0.52 | 0.11 |
+| 16 | 6.86 | 1.60 |
+| 64 | 9.62 | 3.21 |
+
+The counts are sampled, one sample per 200000 instructions and per 2000
+mispredictions, and attributed after LTO inlining. The other codecs'
+speeds changed much less with 64 pages:
 
 | 4 KiB text, 64 pages | Bytes | Encode MB/s | Decode MB/s |
 |---|---:|---:|---:|
