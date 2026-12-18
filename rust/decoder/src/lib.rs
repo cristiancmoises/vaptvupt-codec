@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: Apache-2.0
+// VaptVupt Codec, Copyright 2026 Cristian Cezar Moisés. See LICENSE and NOTICE.
+#![no_std]
+#![forbid(unsafe_code)]
+
+//! Decode VaptVupt frames into a caller-owned buffer, following
+//! `vv_decompress_flags` in `src/vv_decoder.c`.
+//!
+//! This stage decodes RAW, RLE and COMPRESSED blocks, the XXH64 footer and
+//! both BCJ inverses. ENTROPY blocks report [`Error::Unsupported`] with
+//! their tag until the entropy decoders are ported.
+//!
+//! ```
+//! // One frame without checksum: a final RLE block of four 'a' bytes.
+//! let mut frame = vec![0x00, 0x01, 0x56, 0x56, 1, 0, 0, 16, 4, 0, 0, 0, 0, 0, 0, 0];
+//! frame.extend_from_slice(&(2u32 | 4 | (4 << 3)).to_le_bytes());
+//! frame.push(b'a');
+//! let mut out = [0u8; 8];
+//! assert_eq!(vaptvupt_decoder::decompress(&frame, &mut out), Ok(4));
+//! assert_eq!(&out[..4], b"aaaa");
+//! ```
+
+pub mod bcj;
+
+use vaptvupt_xxh64 as xxh64;
+
+/// Frame magic, little-endian (bytes 00 01 56 56).
+pub const MAGIC: u32 = 0x5656_0100;
+/// Footer magic "VVND", little-endian.
+pub const FOOTER_MAGIC: u32 = 0x5656_4E44;
+/// Largest decompressed block the reference decoder accepts.
+pub const MAX_BLOCK_SIZE: usize = 1 << 20;
+const MIN_MATCH: usize = 4;
+const HEADER_LEN: usize = 16;
+const FOOTER_LEN: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// Malformed or truncated input, or a checksum mismatch (`VV_ERR_CORRUPT`).
+    Corrupt,
+    /// The output would exceed the caller's buffer or a block limit (`VV_ERR_OVERFLOW`).
+    Overflow,
+    /// A frame does not start with [`MAGIC`] (`VV_ERR_BAD_MAGIC`).
+    BadMagic,
+    /// A valid-looking ENTROPY block uses a tag this crate cannot decode yet.
+    Unsupported(u8),
+}
+
+impl Error {
+    /// The C library's error code, or `None` for [`Error::Unsupported`].
+    pub fn c_code(self) -> Option<i32> {
+        match self {
+            Error::Corrupt => Some(-2),
+            Error::Overflow => Some(-4),
+            Error::BadMagic => Some(-5),
+            Error::Unsupported(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// Skip XXH64 verification; the footer magic is still checked
+    /// (`VV_DECOMPRESS_SKIP_CHECKSUM`).
+    pub skip_checksum: bool,
+}
+
+/// Decode every frame in `src` into `dst` and return the bytes written.
+/// On error, `dst` may hold partial output and must be discarded.
+pub fn decompress(src: &[u8], dst: &mut [u8]) -> Result<usize, Error> {
+    decompress_with(src, dst, Options::default())
+}
+
+/// [`decompress`] with explicit [`Options`].
+pub fn decompress_with(src: &[u8], dst: &mut [u8], options: Options) -> Result<usize, Error> {
+    if src.len() < HEADER_LEN {
+        return Err(Error::Corrupt);
+    }
+    let mut input = src;
+    let mut written = 0;
+    while !input.is_empty() {
+        written = decode_frame(&mut input, dst, written, options)?;
+    }
+    Ok(written)
+}
+
+fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8], Error> {
+    let (head, rest) = input.split_at_checked(len).ok_or(Error::Corrupt)?;
+    *input = rest;
+    Ok(head)
+}
+
+fn read_u24(input: &mut &[u8]) -> Result<usize, Error> {
+    let b = take(input, 3)?;
+    Ok(usize::from(b[0]) | usize::from(b[1]) << 8 | usize::from(b[2]) << 16)
+}
+
+/// Largest valid match distance for a window, or `None` outside 10..=24.
+fn max_offset(window_log: u8) -> Option<usize> {
+    match window_log {
+        10..=16 => Some((1usize << window_log).min(0xFFFF)),
+        17..=24 => Some((1usize << window_log).min(0xFF_FFFF)),
+        _ => None,
+    }
+}
+
+fn decode_frame(
+    input: &mut &[u8],
+    dst: &mut [u8],
+    frame_start: usize,
+    options: Options,
+) -> Result<usize, Error> {
+    let header = take(input, HEADER_LEN)?;
+    if u32::from_le_bytes([header[0], header[1], header[2], header[3]]) != MAGIC {
+        return Err(Error::BadMagic);
+    }
+    let flags = header[5];
+    if header[4] != 1 || flags & 0x0C == 0x0C {
+        return Err(Error::Corrupt);
+    }
+    let window = Window {
+        max_offset: max_offset(header[7]).ok_or(Error::Corrupt)?,
+        offset_bytes: if header[7] > 16 { 3 } else { 2 },
+    };
+
+    let mut written = frame_start;
+    loop {
+        let packed = u32::from_le_bytes(take(input, 4)?.try_into().unwrap_or([0; 4]));
+        let size = ((packed >> 3) & 0x1F_FFFF) as usize;
+        if size > MAX_BLOCK_SIZE || size > dst.len() - written {
+            return Err(Error::Overflow);
+        }
+        let block_end = written + size;
+        match packed & 3 {
+            0 => dst[written..block_end].copy_from_slice(take(input, size)?),
+            2 => dst[written..block_end].fill(take(input, 1)?[0]),
+            1 => {
+                let csz = read_u24(input)?;
+                let tokens = take(input, csz)?;
+                let frame = &mut dst[frame_start..block_end];
+                let end = decode_tokens(tokens, frame, written - frame_start, window)?;
+                if end != frame.len() {
+                    return Err(Error::Corrupt);
+                }
+            }
+            _ => {
+                let csz = read_u24(input)?;
+                if csz < 1 {
+                    return Err(Error::Corrupt);
+                }
+                let payload = take(input, csz)?;
+                return Err(match payload[0] {
+                    tag @ (b'H' | b'A' | b'I' | b'C' | b'S' | b'T') => Error::Unsupported(tag),
+                    _ => Error::Corrupt,
+                });
+            }
+        }
+        written = block_end;
+        if packed & 4 != 0 {
+            break;
+        }
+    }
+
+    let frame = &mut dst[frame_start..written];
+    if flags & 1 != 0 {
+        let footer = take(input, FOOTER_LEN)?;
+        let checksum = u64::from_le_bytes(footer[..8].try_into().unwrap_or([0; 8]));
+        if u32::from_le_bytes([footer[8], footer[9], footer[10], footer[11]]) != FOOTER_MAGIC {
+            return Err(Error::Corrupt);
+        }
+        if !options.skip_checksum && xxh64::hash(frame, 0) != checksum {
+            return Err(Error::Corrupt);
+        }
+    }
+    // The checksum covers the transformed bytes; invert once per frame.
+    if flags & 4 != 0 {
+        bcj::x86(frame, 0, false);
+    }
+    if flags & 8 != 0 {
+        bcj::arm64(frame, 0, false);
+    }
+    Ok(written)
+}
+
+#[derive(Clone, Copy)]
+struct Window {
+    max_offset: usize,
+    offset_bytes: usize,
+}
+
+/// Read an lz4-style byte-sum extension; the terminating byte below 255 is
+/// mandatory. Sums stay small because payloads are bounded by 24-bit sizes.
+fn extension(input: &mut &[u8]) -> Result<usize, Error> {
+    let mut sum = 0usize;
+    loop {
+        let (&b, rest) = input.split_first().ok_or(Error::Corrupt)?;
+        *input = rest;
+        sum += usize::from(b);
+        if b < 255 {
+            return Ok(sum);
+        }
+    }
+}
+
+/// Copy `len` bytes from `distance` back, allowing overlap (`distance < len`).
+fn copy_match(out: &mut [u8], pos: usize, distance: usize, len: usize) {
+    let src = pos - distance;
+    if distance >= len {
+        out.copy_within(src..src + len, pos);
+    } else if distance == 1 {
+        let b = out[src];
+        out[pos..pos + len].fill(b);
+    } else {
+        // Each step copies at most `distance` already-written bytes.
+        let mut done = 0;
+        while done < len {
+            let n = distance.min(len - done);
+            out.copy_within(src + done..src + done + n, pos + done);
+            done += n;
+        }
+    }
+}
+
+/// Decode a COMPRESSED token stream that must occupy all of `tokens`.
+/// `frame` spans from the frame start to the block end, and `pos` is the
+/// block start inside it. Returns the end position.
+fn decode_tokens(
+    mut tokens: &[u8],
+    frame: &mut [u8],
+    mut pos: usize,
+    window: Window,
+) -> Result<usize, Error> {
+    while let Some((&token, rest)) = tokens.split_first() {
+        tokens = rest;
+        let mut literals = usize::from(token >> 4);
+        if literals == 15 {
+            literals += extension(&mut tokens)?;
+        }
+        if literals > tokens.len() {
+            return Err(Error::Corrupt);
+        }
+        if literals > frame.len() - pos {
+            return Err(Error::Overflow);
+        }
+        frame[pos..pos + literals].copy_from_slice(&tokens[..literals]);
+        tokens = &tokens[literals..];
+        pos += literals;
+        if tokens.is_empty() {
+            // The final literal run may omit its match.
+            break;
+        }
+
+        let raw = take(&mut tokens, window.offset_bytes)?;
+        let distance = raw
+            .iter()
+            .rev()
+            .fold(0usize, |acc, &b| acc << 8 | usize::from(b));
+        let mut length = usize::from(token & 15) + MIN_MATCH;
+        if token & 15 == 15 {
+            length += extension(&mut tokens)?;
+        }
+        if distance == 0 || distance > window.max_offset || distance > pos {
+            return Err(Error::Corrupt);
+        }
+        if length > frame.len() - pos {
+            return Err(Error::Overflow);
+        }
+        copy_match(frame, pos, distance, length);
+        pos += length;
+    }
+    Ok(pos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEADER: [u8; 16] = [0x00, 0x01, 0x56, 0x56, 1, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    fn frame(flags: u8, blocks: &[(u32, bool, &[u8], usize)]) -> [u8; 128] {
+        let mut out = [0u8; 128];
+        out[..16].copy_from_slice(&HEADER);
+        out[5] = flags;
+        let mut n = 16;
+        for &(kind, last, body, size) in blocks {
+            let packed = kind | u32::from(last) << 2 | (size as u32) << 3;
+            out[n..n + 4].copy_from_slice(&packed.to_le_bytes());
+            n += 4;
+            if kind == 1 {
+                out[n..n + 3].copy_from_slice(&(body.len() as u32).to_le_bytes()[..3]);
+                n += 3;
+            }
+            out[n..n + body.len()].copy_from_slice(body);
+            n += body.len();
+        }
+        out
+    }
+
+    fn len_of(blocks: &[(u32, bool, &[u8], usize)]) -> usize {
+        16 + blocks
+            .iter()
+            .map(|b| 4 + b.2.len() + if b.0 == 1 { 3 } else { 0 })
+            .sum::<usize>()
+    }
+
+    #[test]
+    fn decodes_raw_rle_and_overlapping_matches() {
+        // "ab" + match(distance 2, length 6) = "abababab", then RLE "zzz".
+        let tokens: &[u8] = &[0x22, b'a', b'b', 2, 0];
+        let blocks: &[(u32, bool, &[u8], usize)] = &[
+            (1, false, tokens, 8),
+            (2, false, b"z", 3),
+            (0, true, b"!", 1),
+        ];
+        let src = frame(0, blocks);
+        let mut out = [0u8; 16];
+        assert_eq!(decompress(&src[..len_of(blocks)], &mut out), Ok(12));
+        assert_eq!(&out[..12], b"ababababzzz!");
+    }
+
+    #[test]
+    fn matches_reach_earlier_blocks_of_the_same_frame() {
+        let blocks: &[(u32, bool, &[u8], usize)] =
+            &[(0, false, b"wxyz", 4), (1, true, &[0x00, 4, 0], 4)];
+        let src = frame(0, blocks);
+        let mut out = [0u8; 8];
+        assert_eq!(decompress(&src[..len_of(blocks)], &mut out), Ok(8));
+        assert_eq!(&out, b"wxyzwxyz");
+    }
+
+    #[test]
+    fn rejects_bad_headers_offsets_and_sizes() {
+        let mut out = [0u8; 16];
+        let good: &[(u32, bool, &[u8], usize)] = &[(0, true, b"ok", 2)];
+        let src = frame(0, good);
+        let n = len_of(good);
+        let mut bad = src;
+        bad[0] = 1;
+        assert_eq!(decompress(&bad[..n], &mut out), Err(Error::BadMagic));
+        bad = src;
+        bad[4] = 2;
+        assert_eq!(decompress(&bad[..n], &mut out), Err(Error::Corrupt));
+        bad = src;
+        bad[5] = 0x0C;
+        assert_eq!(decompress(&bad[..n], &mut out), Err(Error::Corrupt));
+        bad = src;
+        bad[7] = 9;
+        assert_eq!(decompress(&bad[..n], &mut out), Err(Error::Corrupt));
+        assert_eq!(decompress(&src[..n - 1], &mut out), Err(Error::Corrupt));
+        assert_eq!(decompress(&src[..n], &mut out[..1]), Err(Error::Overflow));
+        // A match before the frame start, a zero distance, and a match that
+        // overruns its block.
+        let cases: [(&[u8], Error); 3] = [
+            (&[0x10, b'q', 2, 0], Error::Corrupt),
+            (&[0x10, b'q', 0, 0], Error::Corrupt),
+            (&[0x10, b'q', 1, 0], Error::Overflow),
+        ];
+        for (tokens, expect) in cases {
+            let blocks: &[(u32, bool, &[u8], usize)] = &[(1, true, tokens, 3)];
+            let src = frame(0, blocks);
+            assert_eq!(decompress(&src[..len_of(blocks)], &mut out), Err(expect));
+        }
+        // An unterminated extension.
+        let blocks: &[(u32, bool, &[u8], usize)] = &[(1, true, &[0xF0, 0xFF], 300)];
+        let src = frame(0, blocks);
+        let mut big = [0u8; 512];
+        assert_eq!(
+            decompress(&src[..len_of(blocks)], &mut big),
+            Err(Error::Corrupt)
+        );
+    }
+
+    #[test]
+    fn verifies_the_footer_checksum() {
+        let mut src = [0u8; 64];
+        src[..16].copy_from_slice(&HEADER);
+        src[5] = 1;
+        src[16..20].copy_from_slice(&(2u32 | 4 | 3 << 3).to_le_bytes());
+        src[20] = b'k';
+        src[21..29].copy_from_slice(&xxh64::hash(b"kkk", 0).to_le_bytes());
+        src[29..33].copy_from_slice(&FOOTER_MAGIC.to_le_bytes());
+        let mut out = [0u8; 4];
+        assert_eq!(decompress(&src[..33], &mut out), Ok(3));
+        src[21] ^= 1;
+        assert_eq!(decompress(&src[..33], &mut out), Err(Error::Corrupt));
+        let skip = Options {
+            skip_checksum: true,
+        };
+        assert_eq!(decompress_with(&src[..33], &mut out, skip), Ok(3));
+        src[29] ^= 1;
+        assert_eq!(
+            decompress_with(&src[..33], &mut out, skip),
+            Err(Error::Corrupt)
+        );
+    }
+}

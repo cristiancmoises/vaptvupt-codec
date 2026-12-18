@@ -68,6 +68,15 @@ Given a trusted
 checks both C encoders, both C decoders and the Rust reader. The additional
 cases use 4, 16 and 64 KiB pages with checksums on and off.
 
+The Rust frame decoder in `rust/decoder` (3.0.0 development) decodes whole
+frames into a caller buffer with `decompress` or `decompress_with`, using
+the same frame, block, offset, checksum and BCJ rules as
+`vv_decompress_flags`. It decodes RAW, RLE and COMPRESSED blocks and returns
+`Error::Unsupported(tag)` for ENTROPY blocks, so callers must keep the C
+decoder for balanced and extreme output. `make rust-decoder-test` runs its
+unit tests; `make rust-decoder-parity` compares it with the C decoder on
+valid and mutated frames from the current CLI.
+
 The Rust compatibility workflow runs these checks and `make rust-checksum-test`
 with Rust 1.80.0 and stable. It builds the 2.65.13 reference CLI from commit
 `455ab7b63e668348d184e8a96e2b0c2c734b0562`. To reproduce the comparison,

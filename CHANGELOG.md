@@ -2,6 +2,25 @@
 
 All notable changes to VaptVupt are documented in this file.
 
+## 3.0.0 — In development
+
+The Rust port proceeds module by module. Each module must match the C
+codec byte for byte before it replaces C code; the C library and its ABI
+remain the supported interface until the port is complete.
+
+- Add a Rust frame decoder (`rust/decoder`) for RAW, RLE and COMPRESSED
+  blocks, multi-frame input, 2- and 3-byte offsets, the XXH64 footer,
+  `--fast` checksum skipping and both BCJ inverses. ENTROPY blocks return
+  `Unsupported` with their tag until the entropy decoders are ported.
+  The crate forbids `unsafe` and does not allocate.
+- `make rust-decoder-parity` compresses seeded inputs with the C CLI in
+  all modes, three window sizes, multi-frame output and both BCJ filters,
+  then compares Rust and `vv_decompress_flags` on valid, short-output,
+  truncated, extended and bit-flipped frames. Accepted frames must decode to
+  identical bytes. Against the scalar C decoder the error codes also match;
+  the AVX2 C path reports some corrupt literal runs as `VV_ERR_IO` (-1)
+  where the scalar path and Rust report `VV_ERR_CORRUPT`.
+
 ## v2.65.14 — Reusable FAST page maps and Rust readers
 
 - Consolidate the duplicated balanced decode-speed fixture in the Sprint 6

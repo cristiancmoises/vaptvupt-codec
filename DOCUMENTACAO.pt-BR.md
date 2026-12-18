@@ -52,6 +52,15 @@ Com uma CLI 2.65.13 confiável, execute
 O teste usa os dois codificadores C, os dois decodificadores C e o leitor
 Rust com páginas de 4, 16 e 64 KiB, com e sem checksum.
 
+O decodificador de quadros em `rust/decoder` (desenvolvimento da 3.0.0)
+decodifica quadros inteiros num buffer do chamador com `decompress` ou
+`decompress_with`, seguindo as regras de `vv_decompress_flags` para
+cabeçalho, blocos, offsets, checksum e BCJ. Ele decodifica blocos RAW, RLE
+e COMPRESSED e devolve `Error::Unsupported(tag)` para blocos ENTROPY; para
+saídas balanced e extreme, mantenha o decodificador C. Execute
+`make rust-decoder-test` e `make rust-decoder-parity` para comparar os dois
+decodificadores com quadros válidos e alterados.
+
 O fluxo de compatibilidade Rust executa essas verificações e
 `make rust-checksum-test` com Rust 1.80.0 e estável. A CLI de referência
 2.65.13 vem do commit `455ab7b63e668348d184e8a96e2b0c2c734b0562`.
