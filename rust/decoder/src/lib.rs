@@ -6,9 +6,10 @@
 //! Decode VaptVupt frames into a caller-owned buffer, following
 //! `vv_decompress_flags` in `src/vv_decoder.c`.
 //!
-//! This stage decodes RAW, RLE and COMPRESSED blocks, the XXH64 footer and
-//! both BCJ inverses. ENTROPY blocks report [`Error::Unsupported`] with
-//! their tag until the entropy decoders are ported.
+//! It decodes RAW, RLE and COMPRESSED blocks, ENTROPY blocks with the
+//! current SEQ ('S') and SEQ_V2 ('T') tags and every literal format, the
+//! XXH64 footer and both BCJ inverses. The legacy 'H', 'A', 'I' and 'C'
+//! entropy tags report [`Error::Unsupported`] until they are ported.
 //!
 //! ```
 //! // One frame without checksum: a final RLE block of four 'a' bytes.
@@ -21,6 +22,7 @@
 //! ```
 
 pub mod bcj;
+mod entropy;
 
 use vaptvupt_xxh64 as xxh64;
 
@@ -42,7 +44,8 @@ pub enum Error {
     Overflow,
     /// A frame does not start with [`MAGIC`] (`VV_ERR_BAD_MAGIC`).
     BadMagic,
-    /// A valid-looking ENTROPY block uses a tag this crate cannot decode yet.
+    /// An ENTROPY block uses a legacy tag ('H', 'A', 'I' or 'C') this crate
+    /// cannot decode yet.
     Unsupported(u8),
 }
 
@@ -149,10 +152,20 @@ fn decode_frame(
                     return Err(Error::Corrupt);
                 }
                 let payload = take(input, csz)?;
-                return Err(match payload[0] {
-                    tag @ (b'H' | b'A' | b'I' | b'C' | b'S' | b'T') => Error::Unsupported(tag),
-                    _ => Error::Corrupt,
-                });
+                let (tag, body) = (payload[0], &payload[1..]);
+                let v2 = match tag {
+                    b'S' => false,
+                    b'T' => true,
+                    b'H' | b'A' | b'I' | b'C' => return Err(Error::Unsupported(tag)),
+                    _ => return Err(Error::Corrupt),
+                };
+                let frame = &mut dst[frame_start..block_end];
+                let start = written - frame_start;
+                let end = entropy::decode_sequences(body, frame, start, v2, window.max_offset)
+                    .map_err(|_| Error::Corrupt)?;
+                if end != frame.len() {
+                    return Err(Error::Corrupt);
+                }
             }
         }
         written = block_end;

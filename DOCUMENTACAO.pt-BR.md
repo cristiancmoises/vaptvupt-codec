@@ -56,8 +56,10 @@ O decodificador de quadros em `rust/decoder` (desenvolvimento da 3.0.0)
 decodifica quadros inteiros num buffer do chamador com `decompress` ou
 `decompress_with`, seguindo as regras de `vv_decompress_flags` para
 cabeçalho, blocos, offsets, checksum e BCJ. Ele decodifica blocos RAW, RLE
-e COMPRESSED e devolve `Error::Unsupported(tag)` para blocos ENTROPY; para
-saídas balanced e extreme, mantenha o decodificador C. Execute
+e COMPRESSED e os blocos ENTROPY SEQ ('S') e SEQ_V2 ('T') de todos os modos
+atuais. Para as tags antigas 'H', 'A', 'I' e 'C', que os codificadores atuais
+não emitem, devolve `Error::Unsupported(tag)`. As tabelas usam até cerca de
+66 KiB de pilha. Execute
 `make rust-decoder-test` e `make rust-decoder-parity` para comparar os dois
 decodificadores com quadros válidos e alterados.
 

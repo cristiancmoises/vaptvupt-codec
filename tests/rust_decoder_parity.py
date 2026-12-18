@@ -5,16 +5,22 @@
 Seeded inputs are compressed by the C CLI across modes, windows, threads and
 both BCJ filters. Valid frames must decode to the same bytes in both decoders;
 truncated, extended and bit-flipped frames must be accepted or rejected alike,
-with identical output when accepted. Frames with entropy blocks the Rust
-stage does not decode yet are counted, not compared.
+with identical output when accepted. Frames with legacy entropy tags the Rust
+decoder does not handle yet are counted, not compared. The report lists the
+ENTROPY tags and SEQ literal formats present in the valid frames.
+tests/rust_decoder_relit.c re-codes SEQ literals in each of the five formats
+with the C coders, so every format is decoded even when the encoder's size
+race never selects it.
 
 Environment: CC, RUSTC, VV_BIN (default ./vaptvupt), SIMD (0 or 1),
-VV_PARITY_FLIPS (byte flips per frame, default 24).
+VV_PARITY_FLIPS (byte flips per frame, default 24), VV_PARITY_SEED, VV_PARITY_KEEP (directory
+that receives the files of mismatching cases).
 """
 import os
 import platform
 import random
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,6 +48,9 @@ def build(tmp):
     oracle = tmp / "oracle"
     subprocess.run([*cc, *cflags, ROOT / "tests/rust_decoder_oracle.c",
                     *[ROOT / "src" / n for n in CORE], *objects, "-o", oracle], check=True)
+    relit = tmp / "relit"
+    subprocess.run([*cc, *cflags, ROOT / "tests/rust_decoder_relit.c",
+                    *[ROOT / "src" / n for n in CORE], *objects, "-o", relit], check=True)
     rflags = [*rustc, "--edition=2021", "-Dwarnings", "-O", "-L", str(tmp)]
     subprocess.run([*rflags, "--crate-name", "vaptvupt_xxh64", "--crate-type=rlib",
                     ROOT / "rust/xxh64/src/lib.rs", "-o", tmp / "libvaptvupt_xxh64.rlib"], check=True)
@@ -52,7 +61,7 @@ def build(tmp):
     subprocess.run([*rflags, "--extern", f"vaptvupt_xxh64={tmp / 'libvaptvupt_xxh64.rlib'}",
                     "--extern", f"vaptvupt_decoder={tmp / 'libvaptvupt_decoder.rlib'}",
                     ROOT / "tests/rust_decoder_check.rs", "-o", check], check=True)
-    return oracle, check
+    return oracle, check, relit
 
 
 def inputs(rng):
@@ -70,7 +79,11 @@ def inputs(rng):
     for i in range(16384):
         word = (0x94000000 | (i * 7 & 0x3FFFFFF)) if i % 3 == 0 else rng.getrandbits(32)
         arm += word.to_bytes(4, "little")
+    # Few distinct, skewed literals favour tANS over Huffman literal coding.
+    skewed = bytes(rng.choice(b"aaaaaaaaaaaaaaaaaaab") for _ in range(120000))
     return {
+        "skewed": skewed,
+        "geometric": bytes(rng.choices(range(64), weights=[0.9 ** i for i in range(64)], k=150000)),
         "empty": b"", "byte": b"Q", "short": b"In Code We Trust\n", "text": text,
         "source": source, "noise": noise, "mixed": mixed, "zeros": b"\0" * (1 << 21) + b"tail",
         "pattern": b"abcab" * 300000, "x86": bytes(x86), "arm64": bytes(arm),
@@ -84,11 +97,37 @@ def configurations(name, size):
         configs += [["-m", "fast", "-w", "20"], ["-m", "balanced", "-w", "24"], ["-m", "fast", "-w", "10"]]
     if size > 1 << 20:
         configs.append(["-m", "fast", "-T", "4"])
+    if name in ("text", "source"):
+        configs.append(["-m", "balanced", "--format-v2"])
     if name == "x86":
         configs += [["-m", "fast", "--bcj"], ["-m", "balanced", "--bcj"]]
     if name == "arm64":
         configs += [["-m", "fast", "--bcj-arm64"], ["-m", "balanced", "--bcj-arm64"]]
     return configs
+
+
+def entropy_formats(frame):
+    """Yield (tag, lit_fmt) for each ENTROPY block of every frame in `frame`."""
+    pos = 0
+    while pos + 16 <= len(frame):
+        flags, pos = frame[pos + 5], pos + 16
+        while pos + 4 <= len(frame):
+            packed = int.from_bytes(frame[pos:pos + 4], "little")
+            kind, size, pos = packed & 3, (packed >> 3) & 0x1FFFFF, pos + 4
+            if kind == 0:
+                pos += size
+            elif kind == 2:
+                pos += 1
+            else:
+                csz = int.from_bytes(frame[pos:pos + 3], "little")
+                body = frame[pos + 3:pos + 3 + csz]
+                if kind == 3 and body:
+                    tag = chr(body[0])
+                    yield tag, body[5] if tag in "ST" and len(body) > 5 else None
+                pos += 3 + csz
+            if packed & 4:
+                break
+        pos += 12 if flags & 1 else 0
 
 
 def run(binary, capacity, files, extra=()):
@@ -101,14 +140,15 @@ def run(binary, capacity, files, extra=()):
 
 
 def main():
-    rng = random.Random(20261218)
+    rng = random.Random(int(os.environ.get("VV_PARITY_SEED", "20261218")))
     flips = int(os.environ.get("VV_PARITY_FLIPS", "24"))
     vv = os.environ.get("VV_BIN", str(ROOT / "vaptvupt"))
     with tempfile.TemporaryDirectory(prefix="vv-rust-decoder-") as directory:
         tmp = Path(directory)
-        oracle, check = build(tmp)
+        oracle, check, relit = build(tmp)
         groups = {}  # (capacity, skip) -> [(path, kind, expected length or None)]
         coverage = Counter()
+        formats = Counter()
         count = 0
         for name, data in inputs(rng).items():
             raw = tmp / f"{name}.bin"
@@ -119,10 +159,32 @@ def main():
                 subprocess.run([vv, "-c", *config, "-o", frame_path, raw], check=True,
                                capture_output=True)
                 frame = frame_path.read_bytes()
+                formats.update(entropy_formats(frame))
+                rewritten = []
+                if any(True for _ in entropy_formats(frame)):
+                    # Re-code SEQ literals in every format; content is unchanged.
+                    for fmt in range(5):
+                        path = tmp / f"f{count}.lit{fmt}"
+                        done = subprocess.run([relit, str(fmt), frame_path, path], check=True,
+                                              capture_output=True, text=True).stdout
+                        if int(done) > 0:
+                            rewritten.append((path, f"lit{fmt}"))
+                            formats.update(entropy_formats(path.read_bytes()))
                 label = f"{name} {' '.join(config)}"
                 cap = len(data) + 64
                 groups.setdefault((cap, False), []).append((frame_path, "valid " + label, len(data)))
                 groups.setdefault((cap, True), []).append((frame_path, "skip-checksum " + label, len(data)))
+                for path, how in rewritten:
+                    groups.setdefault((cap, False), []).append((path, f"valid {label} {how}", len(data)))
+                    body = bytearray(path.read_bytes())
+                    for k in range(max(1, flips // 3)):
+                        mutated = bytearray(body)
+                        pos = rng.randrange(len(mutated))
+                        mutated[pos] ^= 1 << rng.randrange(8)
+                        mpath = path.with_suffix(path.suffix + f".m{k}")
+                        mpath.write_bytes(bytes(mutated))
+                        groups.setdefault((2 * len(data) + 4096, False), []).append(
+                            (mpath, f"mutated {label} {how}", None))
                 if data:
                     groups.setdefault((len(data) - 1, False), []).append(
                         (frame_path, "short-output " + label, None))
@@ -141,6 +203,7 @@ def main():
                     groups.setdefault((2 * len(data) + 4096, False), []).append(
                         (path, "mutated " + label, None))
         failures = []
+        failed_paths = []
         tally = Counter()
         for (capacity, skip), cases in groups.items():
             files = [str(p) for p, _, _ in cases]
@@ -159,6 +222,7 @@ def main():
                     coverage[kind.split()[1]] += 1
                 if c.split()[0] != r.split()[0] or (c.startswith("OK") and c != r):
                     failures.append(f"{kind} ({path.name}, capacity {capacity}): C {c!r}, Rust {r!r}")
+                    failed_paths.append(path)
                 elif c != r:
                     tally[f"{category}: both rejected, C {c.split()[1]} Rust {r.split()[1]}"] += 1
                 else:
@@ -166,6 +230,13 @@ def main():
         for key in sorted(tally):
             print(f"{tally[key]:7d}  {key}")
         print("decoded valid frames by input:", dict(sorted(coverage.items())))
+        print("ENTROPY blocks by (tag, lit_fmt):",
+              dict(sorted(formats.items(), key=lambda kv: (kv[0][0], kv[0][1] or 0))))
+        keep = os.environ.get("VV_PARITY_KEEP")
+        if failures and keep:
+            Path(keep).mkdir(parents=True, exist_ok=True)
+            for path in failed_paths:
+                shutil.copy(path, Path(keep) / path.name)
         if failures:
             print(f"FAIL: {len(failures)} mismatches", file=sys.stderr)
             for line in failures[:40]:

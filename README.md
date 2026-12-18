@@ -35,8 +35,8 @@ Rust applications can [decode plain-token FAST pages](rust/plain-tokens)
 and [compute the XXH64 frame checksum](rust/xxh64) without allocating
 memory. For streaming input, call `Xxh64::new(0)`, `update` for each chunk,
 and `digest` to read the checksum. The development tree adds a
-[Rust frame decoder](rust/decoder) for frames without ENTROPY blocks, the
-first stage of the Rust port planned for 3.0.0. Run
+[Rust frame decoder](rust/decoder) that reads current output of every mode,
+the first stage of the Rust port planned for 3.0.0. Run
 `make rust-checksum-test rust-tokens-test rust-decoder-test rust-decoder-parity`
 to check the Rust components and `make test` for the C codec and reference tools.
 
