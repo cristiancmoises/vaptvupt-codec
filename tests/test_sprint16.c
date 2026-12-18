@@ -346,26 +346,36 @@ int main(void) {
                     struct timespec t0, t1;
                     clock_gettime(CLOCK_MONOTONIC, &t0);
                     const int iters = 10;
+                    int decode_ok = 1;
                     for (int i = 0; i < iters; i++) {
                         int64_t dsz = vv_decompress(comp, (size_t)csz, dec, big + 32);
-                        (void)dsz;
+                        if (dsz != (int64_t)big) {
+                            decode_ok = 0;
+                            break;
+                        }
                     }
                     clock_gettime(CLOCK_MONOTONIC, &t1);
-                    double sec = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
-                    double mbps = (double)(big * iters) / sec / 1048576.0;
-                    /* Threshold of 100 MB/s is a CI-friendly lower bound — any
-                     * major regression (e.g., leftover debug fprintf in hot path
-                     * that drops decode to single-digit MB/s) would still fail.
-                     * Real optimized decode is 500-2,500 MB/s depending on CPU;
-                     * containers with CPU throttling can measure lower. */
-                    if (mbps >= 100.0) {
-                        char msg[128];
-                        snprintf(msg, sizeof(msg), "Decode speed source @ %.0f MB/s", mbps);
-                        PASS(msg);
+                    if (decode_ok && memcmp(dec, big_buf, big) != 0)
+                        decode_ok = 0;
+                    if (!decode_ok) {
+                        FAIL("Decode speed", "decoded output mismatch");
                     } else {
-                        char msg[128];
-                        snprintf(msg, sizeof(msg), "Decode too slow: %.0f MB/s", mbps);
-                        FAIL("Decode speed", msg);
+                        double sec = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
+                        double mbps = (double)(big * iters) / sec / 1048576.0;
+                        /* Threshold of 100 MB/s is a CI-friendly lower bound — any
+                         * major regression (e.g., leftover debug fprintf in hot path
+                         * that drops decode to single-digit MB/s) would still fail.
+                         * Real optimized decode is 500-2,500 MB/s depending on CPU;
+                         * containers with CPU throttling can measure lower. */
+                        if (mbps >= 100.0) {
+                            char msg[128];
+                            snprintf(msg, sizeof(msg), "Decode speed source @ %.0f MB/s", mbps);
+                            PASS(msg);
+                        } else {
+                            char msg[128];
+                            snprintf(msg, sizeof(msg), "Decode too slow: %.0f MB/s", mbps);
+                            FAIL("Decode speed", msg);
+                        }
                     }
                 }
                 free(comp); free(dec); free(big_buf);

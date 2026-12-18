@@ -1,7 +1,7 @@
 /*
  * VaptVupt — Sprint 7 Test Suite
  *
- * Tests: context model roundtrip, backward compat, fuzz, throughput
+ * Tests: context model roundtrip, backward compatibility, fuzz
  */
 
 #include "vv_ans.h"
@@ -12,7 +12,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 static int tests_run = 0, tests_passed = 0;
 #define TEST(n) do { tests_run++; fprintf(stderr, "  %-52s ", n); fflush(stderr); } while(0)
@@ -234,43 +233,6 @@ static void test_all_modes_diverse(void) {
     if (ok) PASS(); else FAIL("some mode×data failed");
 }
 
-/* 9. Decode throughput */
-static void test_decode_throughput(void) {
-    TEST("Decode throughput: ≥ 500 MB/s (balanced)");
-    size_t len = 1024 * 1024;
-    uint8_t *data = (uint8_t *)malloc(len);
-    const char *t = "The quick brown fox jumps over the lazy dog. ";
-    size_t tlen = strlen(t);
-    for (size_t i = 0; i < len; i++) data[i] = (uint8_t)t[i % tlen];
-
-    size_t ccap = vv_compress_bound(len);
-    uint8_t *comp = (uint8_t *)malloc(ccap);
-    uint8_t *dec = (uint8_t *)malloc(len + 64);
-    vv_options_t opts; vv_default_options(&opts); opts.mode = VV_MODE_BALANCED;
-
-    int64_t csz = vv_compress(data, len, comp, ccap, &opts);
-    if (csz < 0) { FAIL("compress failed"); free(data); free(comp); free(dec); return; }
-
-    vv_decompress(comp, (size_t)csz, dec, len + 32); /* warm up */
-    struct timespec t0, t1;
-    int iters = 200;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
-    for (int i = 0; i < iters; i++) vv_decompress(comp, (size_t)csz, dec, len + 32);
-    clock_gettime(CLOCK_MONOTONIC, &t1);
-
-    double secs = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
-    double mbps = (double)len * iters / (1024.0 * 1024.0) / secs;
-    /* Container/CI-friendly threshold: 500 MB/s. Real machines hit
-     * 1500-2500 MB/s; this catches catastrophic regressions while
-     * tolerating CI noise. */
-    if (mbps >= 500.0) {
-        char m[32]; snprintf(m, sizeof(m), "%.0f MB/s", mbps);
-        fprintf(stderr, "PASS (%s)\n", m); tests_passed++;
-    } else {
-        char m[32]; snprintf(m, sizeof(m), "%.0f MB/s < 500 MB/s", mbps); FAIL(m);
-    }
-    free(data); free(comp); free(dec);
-}
 #endif
 
 int main(void) {
@@ -288,7 +250,6 @@ int main(void) {
     test_vv_extreme_ctx();
     test_backward_compat_I();
     test_all_modes_diverse();
-    test_decode_throughput();
 #endif
 
     fprintf(stderr, "\n═══════════════════════════════════════════\n");
