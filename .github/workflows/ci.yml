@@ -95,7 +95,12 @@ jobs:
         run: |
           mkdir -p /tmp/silesia
           for f in dickens xml sao x-ray; do
-            curl -sL "http://mattmahoney.net/dc/silesia/${f}" -o "/tmp/silesia/${f}" || true
+            curl -fsSL "http://mattmahoney.net/dc/silesia/${f}" -o "/tmp/silesia/${f}" || rm -f "/tmp/silesia/${f}"
+            # Every real fixture exceeds 5 MB; a smaller file is an error page.
+            if [ -f "/tmp/silesia/${f}" ] && [ "$(stat -c %s "/tmp/silesia/${f}")" -lt 1048576 ]; then
+              echo "Discarding /tmp/silesia/${f}: not a Silesia file"
+              rm -f "/tmp/silesia/${f}"
+            fi
           done
           ls -la /tmp/silesia/
       - name: Verify byte-identical compressed sizes (smoke)
