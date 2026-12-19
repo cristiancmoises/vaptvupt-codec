@@ -82,7 +82,12 @@ aloca uma tabela hash de 1 MiB, cadeias de até `4 << window_log` bytes, um
 buffer de tokens de cerca de um bloco, cerca de 6 MiB de memória de entropia
 por bloco de 1 MiB nos modos balanced e extreme, cerca de 24 MiB de estado do
 parser ótimo por bloco de 1 MiB no modo extreme e, com filtro BCJ, uma cópia
-da entrada. `vaptvupt_encoder::entropy` expõe os codificadores de literais e de
+da entrada. `StreamEncoder` segue `vv_cstream_compress_chunk`: um bloco por
+parte de até 1 MiB, o cabeçalho com a primeira parte e o rodapé com a última,
+tamanho de conteúdo 0, a janela configurada (16 quando omitida) e nenhum
+filtro BCJ; `reset` inicia um novo quadro e pode mudar todas as opções exceto
+a janela. `compress_chunked` produz os mesmos quadros independentes de
+`vv_compress_mt`. `vaptvupt_encoder::entropy` expõe os codificadores de literais e de
 sequências, e `make rust-entropy-parity` os compara com os codificadores C. Execute
 `make rust-encoder-test` e `make rust-encoder-parity` para comparar os dois
 codificadores.

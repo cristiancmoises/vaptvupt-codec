@@ -41,6 +41,9 @@ extern crate alloc;
 pub mod entropy;
 mod lz;
 mod optimal;
+mod stream;
+
+pub use stream::StreamEncoder;
 
 use alloc::vec::Vec;
 use vaptvupt_decoder::{bcj, FOOTER_MAGIC, MAGIC, MAX_BLOCK_SIZE};
@@ -238,6 +241,45 @@ struct Plan {
     min_match: usize,
     v2: bool,
     hash4: bool,
+}
+
+/// `vv_compress_mt` without threads: split `src` into `chunk_size` pieces
+/// (4 MiB when 0, at least 1 MiB) and concatenate one independent frame per
+/// piece, or a single frame when `src` fits one piece. The frames do not
+/// depend on each other, so callers may compress the pieces in parallel
+/// with [`compress`] and concatenate the results in order to get the same
+/// bytes.
+pub fn compress_chunked(
+    src: &[u8],
+    dst: &mut [u8],
+    options: &Options,
+    chunk_size: usize,
+) -> Result<usize, Error> {
+    let chunk = if chunk_size == 0 { 4 << 20 } else { chunk_size }.max(MAX_BLOCK_SIZE);
+    if src.len() <= chunk {
+        return compress(src, dst, options);
+    }
+    if chunk > MAX_INPUT {
+        return Err(Error::Overflow);
+    }
+    let mut buf = zeroed(compress_bound(chunk).ok_or(Error::Overflow)?, 0u8)?;
+    let mut total = 0;
+    let mut result = Ok(());
+    for piece in src.chunks(chunk) {
+        match compress(piece, &mut buf, options) {
+            Ok(n) if n <= dst.len() - total => {
+                dst[total..total + n].copy_from_slice(&buf[..n]);
+                total += n;
+            }
+            Ok(_) => result = Err(Error::Overflow),
+            Err(err) => result = Err(err),
+        }
+        if result.is_err() {
+            break;
+        }
+    }
+    scrub(&mut buf);
+    result.map(|()| total)
 }
 
 /// `vv_compress_inner`'s window trial: FAST-style token sizes of the first

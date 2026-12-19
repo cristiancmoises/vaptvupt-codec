@@ -26,6 +26,21 @@ from rust_decoder_parity import inputs
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ["vv_encoder.c", "vv_decoder.c", "vv_simd.c", "vv_xxh64.c", "vv_huffman.c",
            "vv_ans.c", "vv_bcj.c", "vaptvupt_api.c"]
+# Streaming (s=chunk size, n=1 reset and repeat, z/y new mode and format at
+# the reset) and multi-frame (t=frame size) encoding, on STREAM_INPUTS.
+STREAM_CONFIGS = [
+    "s=1048576", "s=100000", "s=300001,c=0", "s=4096,w=12", "s=65536,w=10",
+    "s=1048576,m=1", "s=100000,m=1", "s=300001,m=1,v=1", "s=77777,m=1,w=20,k=1",
+    "s=262144,m=2", "s=100000,m=2,v=1", "s=500000,m=1,d=8,a=4,r=1",
+    "s=1048576,n=1", "s=300001,m=1,n=1", "s=100000,m=1,n=1,z=0",
+    "s=100000,n=1,z=1,y=1", "s=300001,m=1,v=1,n=1,y=0", "s=131072,m=2,n=1,z=1",
+    "s=4096,f=x",
+    "t=1048576", "t=1", "t=1500000,m=1", "t=0,m=1,f=auto", "t=2000000,m=2,c=0",
+]
+# Streams reject BCJ filters; these configurations must fail on both sides.
+EXPECTED_ERRORS = {"s=4096,f=x"}
+STREAM_INPUTS = ["empty", "byte", "short", "text", "source", "x86", "uniform32", "long",
+                 "big-text", "text1048577", "far-repeat"]
 CONFIGS = [
     "m=0", "c=0", "w=10", "w=12", "w=16", "w=17", "w=20", "w=24",
     "d=1", "d=8", "d=300", "a=1", "a=7", "a=64", "a=100", "r=1",
@@ -114,9 +129,18 @@ def main():
             # Extreme is slow; large inputs get only its default options.
             base += [(spec, bound, path) for spec in CONFIGS
                      if not (spec.startswith("m=2,") and len(data) > 1_500_000)]
+        for name in STREAM_INPUTS:
+            path = tmp / f"{name}.bin"
+            size = path.stat().st_size
+            base += [(spec, 6 * size + 4096, path) for spec in STREAM_CONFIGS]
+        # Single-byte chunks on small inputs only.
+        base += [("s=1", 6 * 17 + 4096, tmp / "short.bin"), ("s=1,m=1", 6 * 17 + 4096,
+                 tmp / "short.bin")]
         first = run(oracle, base)
         cases = list(base)
         for (spec, _, path), line in zip(base, first):
+            if spec in EXPECTED_ERRORS:
+                continue
             if not line.startswith("OK"):
                 print(f"C oracle failed at bound capacity: {spec} {path.name}: {line}",
                       file=sys.stderr)

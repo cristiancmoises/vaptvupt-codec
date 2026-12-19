@@ -94,6 +94,13 @@ Fixed in the C encoder:
   rust-encoder-parity` adds 9 extreme option sets and now compares 5224
   cases across all three modes. On the test host extreme Rust encoding ran
   at about 80% of the C encoder's speed.
+- Add `StreamEncoder`, a byte-identical port of `vv_cstream_*` (including
+  the compaction fix above, resets that change mode or format, and the
+  rejection of BCJ filters), and `compress_chunked`, which produces the
+  multi-frame output of `vv_compress_mt` without threads; its frames are
+  independent, so callers can compress them in parallel. `make
+  rust-encoder-parity` adds 25 streaming and multi-frame option sets and
+  compares 6000 cases.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

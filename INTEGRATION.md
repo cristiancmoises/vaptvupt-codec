@@ -98,7 +98,13 @@ its errors carry the same C codes. It allocates a 1 MiB hash table, match
 chains of up to `4 << window_log` bytes, a token buffer of about one block,
 about 6 MiB of entropy scratch per 1 MiB block in balanced and extreme
 modes, about 24 MiB of optimal-parser state per 1 MiB block in extreme mode
-and, with a BCJ filter, a copy of the input. `vaptvupt_encoder::entropy` exposes the
+and, with a BCJ filter, a copy of the input. `StreamEncoder` follows
+`vv_cstream_compress_chunk`: one block per chunk of at most 1 MiB, the
+header with the first chunk and the footer with the last, a content size of
+0, the configured window (16 when unset) and no BCJ filters; `reset` starts
+a new frame and may change every option except the window.
+`compress_chunked` produces the same independent frames as
+`vv_compress_mt`. `vaptvupt_encoder::entropy` exposes the
 literal and sequence coders, and `make rust-entropy-parity` compares them
 with the C coders. `make rust-encoder-test` runs its unit
 tests and `make rust-encoder-parity` compares it with the C encoder.

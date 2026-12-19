@@ -137,6 +137,52 @@ impl Matcher {
         })
     }
 
+    /// The hash3 chain when format v2 matching is on. A stream keeps the
+    /// storage after a reset to format v1, as C does.
+    fn side3(&self) -> Option<&Side> {
+        self.side3.as_ref().filter(|_| self.cfg.hash3)
+    }
+
+    /// Apply a stream's new configuration (`vv_cstream_reset`), allocating
+    /// hash3 storage on first use of format v2. The window must not change.
+    pub(crate) fn reconfigure(&mut self, cfg: Config) -> Result<(), Error> {
+        if cfg.hash3 && self.side3.is_none() {
+            self.side3 = Some(Side::new(HASH3_BITS, self.mask + 1)?);
+        }
+        self.max_match = if cfg.v2_cap { 65534 } else { MAX_MATCH };
+        self.cfg = cfg;
+        Ok(())
+    }
+
+    /// `matcher_reset`: forget all positions and rep offsets. Chain links
+    /// are only reached through the tables, so they need no clearing.
+    pub(crate) fn reset(&mut self) {
+        self.table.fill(-1);
+        for side in [&mut self.side4, &mut self.side3].into_iter().flatten() {
+            side.table.fill(-1);
+        }
+        self.rep = [0; 3];
+    }
+
+    /// Re-base every stored position after a stream drops `drop` bytes of
+    /// history; positions that fall off become -1. `drop` must be a
+    /// multiple of the chain size so links stay in their slots.
+    pub(crate) fn rebase(&mut self, drop: usize) {
+        let shift = |v: &mut i32| {
+            *v = if *v as i64 >= drop as i64 {
+                *v - drop as i32
+            } else {
+                -1
+            }
+        };
+        self.table.iter_mut().for_each(shift);
+        self.chain.iter_mut().for_each(shift);
+        for side in [&mut self.side4, &mut self.side3].into_iter().flatten() {
+            side.table.iter_mut().for_each(shift);
+            side.chain.iter_mut().for_each(shift);
+        }
+    }
+
     /// `matcher_insert`, where `end - pos` may be 4, and, with `end` set to
     /// `pos + 5`, `matcher_insert_fast`.
     pub(crate) fn insert(&mut self, data: &[u8], pos: usize, end: usize) {
@@ -152,7 +198,7 @@ impl Matcher {
             s.chain[slot] = s.table[h];
             s.table[h] = pos as i32;
         }
-        if let Some(s) = &mut self.side3 {
+        if let (true, Some(s)) = (self.cfg.hash3, &mut self.side3) {
             let h = hash3(data, pos);
             s.chain[slot] = s.table[h];
             s.table[h] = pos as i32;
@@ -171,7 +217,7 @@ impl Matcher {
                 return Some((4 + extend(data, pos + 4, pos - d + 4, max - 4), i));
             }
         }
-        if self.side3.is_some() && pos + 3 <= end {
+        if self.side3().is_some() && pos + 3 <= end {
             for (i, &d) in self.rep.iter().enumerate() {
                 let d = d as usize;
                 if d != 0 && pos >= d && read24(data, pos - d) == read24(data, pos) {
@@ -225,7 +271,7 @@ impl Matcher {
     /// chain, then the hash4 chain (depth 8) when nothing matched, then
     /// with format v2 the hash3 chain (depth 4).
     fn chain_match(&self, data: &[u8], pos: usize, end: usize) -> (usize, usize) {
-        let min_bytes = if self.side3.is_some() { 3 } else { 4 };
+        let min_bytes = if self.side3().is_some() { 3 } else { 4 };
         if pos + min_bytes > end {
             return (0, 0);
         }
@@ -252,7 +298,7 @@ impl Matcher {
                 }
             }
         }
-        if let Some(s) = &self.side3 {
+        if let Some(s) = self.side3() {
             if best.0 < 4 && pos + 3 <= end {
                 let here = read24(data, pos);
                 let mut candidate = i64::from(s.table[hash3(data, pos)]);

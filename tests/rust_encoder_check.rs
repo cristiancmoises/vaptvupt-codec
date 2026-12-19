@@ -6,9 +6,50 @@
 
 use std::io::BufRead;
 use std::process::ExitCode;
-use vaptvupt_encoder::{compress, Filter, Mode, Options};
+use vaptvupt_encoder::{compress, compress_chunked, Error, Filter, Mode, Options, StreamEncoder};
 
-fn parse(spec: &str) -> Option<Options> {
+#[derive(Default)]
+struct Extra {
+    stream: usize,
+    mt: usize,
+    again: bool,
+    mode: Option<Mode>,
+    v2: Option<bool>,
+}
+
+fn mode(n: u32) -> Mode {
+    match n {
+        0 => Mode::Fast,
+        1 => Mode::Balanced,
+        _ => Mode::Extreme,
+    }
+}
+
+fn stream(src: &[u8], dst: &mut [u8], o: &Options, x: &Extra) -> Result<usize, Error> {
+    let mut enc = StreamEncoder::new(o)?;
+    let mut next = *o;
+    next.mode = x.mode.unwrap_or(o.mode);
+    next.format_v2 = x.v2.unwrap_or(o.format_v2);
+    let changed = x.mode.is_some() || x.v2.is_some();
+    let mut pos = 0;
+    for pass in 0..=usize::from(x.again) {
+        if pass > 0 {
+            enc.reset(changed.then_some(&next))?;
+        }
+        let mut p = 0;
+        loop {
+            let n = (src.len() - p).min(x.stream);
+            pos += enc.compress_chunk(&src[p..p + n], &mut dst[pos..], p + n >= src.len())?;
+            p += n;
+            if p >= src.len() {
+                break;
+            }
+        }
+    }
+    Ok(pos)
+}
+
+fn parse(spec: &str, x: &mut Extra) -> Option<Options> {
     let mut o = Options {
         mode: Mode::Fast,
         ..Options::default()
@@ -17,13 +58,12 @@ fn parse(spec: &str) -> Option<Options> {
         let (key, value) = kv.split_once('=')?;
         let n = || value.parse::<u32>().ok();
         match key {
-            "m" => {
-                o.mode = match n()? {
-                    0 => Mode::Fast,
-                    1 => Mode::Balanced,
-                    _ => Mode::Extreme,
-                }
-            }
+            "m" => o.mode = mode(n()?),
+            "s" => x.stream = n()? as usize,
+            "t" => x.mt = n()? as usize,
+            "n" => x.again = n()? != 0,
+            "z" => x.mode = Some(mode(n()?)),
+            "y" => x.v2 = Some(n()? != 0),
             "w" => o.window_log = u8::try_from(n()?).ok()?,
             "c" => o.checksum = n()? != 0,
             "d" => o.depth = n()?,
@@ -54,7 +94,8 @@ fn main() -> ExitCode {
         let (&[spec, capacity, path] | &[spec, capacity, path, _]) = &fields[..] else {
             return ExitCode::from(2);
         };
-        let (Some(options), Ok(capacity)) = (parse(spec), capacity.parse::<usize>()) else {
+        let mut x = Extra::default();
+        let (Some(options), Ok(capacity)) = (parse(spec, &mut x), capacity.parse::<usize>()) else {
             return ExitCode::from(2);
         };
         let Ok(src) = std::fs::read(path) else {
@@ -62,7 +103,14 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         let mut dst = vec![0u8; capacity];
-        match compress(&src, &mut dst, &options) {
+        let result = if x.stream > 0 {
+            stream(&src, &mut dst, &options, &x)
+        } else if x.mt > 0 {
+            compress_chunked(&src, &mut dst, &options, x.mt)
+        } else {
+            compress(&src, &mut dst, &options)
+        };
+        match result {
             Ok(n) => println!("OK {n} {:016x}", vaptvupt_xxh64::hash(&dst[..n], 0)),
             Err(err) => println!("ERR {}", err.c_code()),
         }
