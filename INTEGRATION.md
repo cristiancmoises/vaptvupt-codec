@@ -77,9 +77,17 @@ legacy 'H', 'A', 'I' and 'C' tags that current encoders no longer emit.
 Only legacy blocks allocate (up to about 4 MiB for a 'C' block); allocation
 failure returns `Error::OutOfMemory`. Other blocks use up to about 66 KiB of
 stack. On the test host it decoded balanced text at about 70% of the AVX2 C
-decoder's speed. `make rust-decoder-test` runs its
-unit tests; `make rust-decoder-parity` compares it with the C decoder on
-valid and mutated frames from the current CLI.
+decoder's speed.
+
+`StreamDecoder` follows `vv_dstream_decompress_chunk`: pass each input chunk
+with the same output buffer, which must hold the whole frame; `Progress`
+reports the bytes consumed, the total bytes written so far and whether the
+frame has finished. It decodes one frame, ignores input after its end, and
+after an error returns `Error::Corrupt` until `reset`. A different output
+buffer returns `Error::Param`. Like the C decoder, it copies each chunk into
+an internal buffer that keeps any incomplete block. `make rust-decoder-test` runs the
+unit tests; `make rust-decoder-parity` compares both Rust decoders with the
+C decoders on valid and mutated frames from the current CLI.
 
 The Rust compatibility workflow runs these checks and `make rust-checksum-test`
 with Rust 1.80.0 and stable. It builds the 2.65.13 reference CLI from commit

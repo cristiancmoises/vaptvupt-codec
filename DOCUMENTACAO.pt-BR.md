@@ -60,9 +60,17 @@ e COMPRESSED e os blocos ENTROPY SEQ ('S') e SEQ_V2 ('T') de todos os modos
 atuais, além das tags antigas 'H', 'A', 'I' e 'C', que os codificadores atuais
 não emitem mais. Só os blocos antigos alocam memória (até cerca de 4 MiB num
 bloco 'C'); falha de alocação devolve `Error::OutOfMemory`. Os demais blocos
-usam até cerca de 66 KiB de pilha. Execute
-`make rust-decoder-test` e `make rust-decoder-parity` para comparar os dois
-decodificadores com quadros válidos e alterados.
+usam até cerca de 66 KiB de pilha.
+
+`StreamDecoder` segue `vv_dstream_decompress_chunk`: passe cada parte da
+entrada com o mesmo buffer de saída, que deve comportar o quadro inteiro;
+`Progress` informa os bytes consumidos, o total já escrito e se o quadro
+terminou. Ele decodifica um único quadro, ignora a entrada após o fim e,
+depois de um erro, devolve `Error::Corrupt` até `reset`. Um buffer de saída
+diferente devolve `Error::Param`. Como o decodificador C, ele copia cada parte
+para um buffer interno que guarda o bloco incompleto. Execute
+`make rust-decoder-test` e `make rust-decoder-parity` para comparar os
+decodificadores Rust e C com quadros válidos e alterados.
 
 O fluxo de compatibilidade Rust executa essas verificações e
 `make rust-checksum-test` com Rust 1.80.0 e estável. A CLI de referência

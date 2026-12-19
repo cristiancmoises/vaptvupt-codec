@@ -32,7 +32,8 @@ Aplicações Rust podem [decodificar páginas FAST com tokens simples](rust/plai
 e [calcular o checksum XXH64](rust/xxh64) sem alocar memória. Para processar dados em partes, inicialize com
 `Xxh64::new(0)`, chame `update` para cada parte e leia o checksum com `digest`.
 A árvore de desenvolvimento inclui um [decodificador de quadros em Rust](rust/decoder)
-que lê a saída atual de todos os modos, primeira etapa da migração para Rust
+que lê a saída atual de todos os modos, de uma vez ou em partes,
+primeira etapa da migração para Rust
 prevista para a 3.0.0. Execute
 `make rust-checksum-test rust-tokens-test rust-decoder-test rust-decoder-parity`
 para verificar os componentes

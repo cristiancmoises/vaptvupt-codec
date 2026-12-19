@@ -26,6 +26,14 @@ remain the supported interface until the port is complete.
   16 KiB; allocation failure returns `OutOfMemory` (`VV_ERR_NOMEM`). Other
   blocks use at most about 66 KiB of stack. `Error::Unsupported` is
   removed and `Error::c_code` now always returns a C error code.
+- Add `StreamDecoder`, a Rust port of `vv_dstream_*`: it buffers input
+  chunks of any size, decodes each block as it completes into one stable
+  caller buffer, verifies the footer checksum incrementally and inverts BCJ
+  once at the end of the frame. As in C, it decodes one frame, ignores
+  input after the frame ends, makes errors permanent until `reset`, and
+  rejects a different output buffer with the new `Error::Param`
+  (`VV_ERR_PARAM`). The shared header, block and footer checks now serve
+  both the one-shot and the streaming decoder.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,
@@ -34,7 +42,11 @@ remain the supported interface until the port is complete.
   five formats with the C coders, so each format is decoded even when the
   encoder never selects it, and `tests/rust_decoder_legacy.c` converts FAST
   frames' COMPRESSED blocks into each legacy tag. The report lists the tag
-  and format counts.
+  and format counts. Every case without checksum skipping is also fed to
+  `vv_dstream_decompress_chunk` and `StreamDecoder` in 1-byte, mixed
+  5/1/4093-byte, 64 KiB and whole-frame chunks; the final status, the
+  return code and output length of every call, and a further call after
+  the last one must match.
   Against the scalar C decoder the error codes also match;
   the AVX2 C path reports some corrupt literal runs as `VV_ERR_IO` (-1)
   where the scalar path and Rust report `VV_ERR_CORRUPT`.

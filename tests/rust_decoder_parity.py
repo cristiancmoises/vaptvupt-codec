@@ -11,6 +11,9 @@ tests/rust_decoder_relit.c re-codes SEQ literals in each of the five formats
 with the C coders, so every format is decoded even when the encoder's size
 race never selects it, and tests/rust_decoder_legacy.c converts FAST frames'
 COMPRESSED blocks into the legacy 'H', 'A', 'I' and 'C' tags.
+Every case without --skip-checksum is also fed to the streaming decoders in
+the chunk patterns of STREAM_SPECS; their status, call-by-call progress and
+behaviour after the last call must match.
 
 Environment: CC, RUSTC, VV_BIN (default ./vaptvupt), SIMD (0 or 1),
 VV_PARITY_FLIPS (byte flips per frame, default 24), VV_PARITY_SEED, VV_PARITY_KEEP (directory
@@ -29,6 +32,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ["vv_encoder.c", "vv_xxh64.c", "vv_huffman.c", "vv_ans.c", "vv_bcj.c", "vaptvupt_api.c"]
+# Chunk-size cycles for the streaming decoders: single bytes, sizes that
+# straddle headers and blocks, 64 KiB, and the whole frame at once.
+STREAM_SPECS = ["1", "5,1,4093", "65536", "1073741824"]
 
 
 def build(tmp):
@@ -215,19 +221,27 @@ def main():
         failures = []
         failed_paths = []
         tally = Counter()
+        runs = []
         for (capacity, skip), cases in groups.items():
+            runs.append((capacity, cases, ["--skip-checksum"] if skip else [], ""))
+            if not skip:
+                runs += [(capacity, cases, ["--stream", spec], f"stream {spec} ")
+                         for spec in STREAM_SPECS]
+        for capacity, cases, extra, prefix in runs:
             files = [str(p) for p, _, _ in cases]
-            extra = ["--skip-checksum"] if skip else []
             c_lines = run(oracle, capacity, files, extra)
             r_lines = run(check, capacity, files, extra)
             for (path, kind, expected), c, r in zip(cases, c_lines, r_lines):
-                category = kind.split()[0]
-                if kind.startswith(("valid", "skip-checksum")):
+                category = prefix + kind.split()[0]
+                kind = prefix + kind
+                if category.endswith(("valid", "skip-checksum")):
                     if not c.startswith("OK") or int(c.split()[1]) != expected:
                         failures.append(f"C oracle failed on {kind}: {c}")
                         continue
-                    coverage[kind.split()[1]] += 1
-                if c.split()[0] != r.split()[0] or (c.startswith("OK") and c != r):
+                    if not prefix:
+                        coverage[kind.split()[1]] += 1
+                # Rejections may differ only in the error code (AVX2 C quirk).
+                if c.split()[0] != r.split()[0] or (not c.startswith("ERR") and c != r):
                     failures.append(f"{kind} ({path.name}, capacity {capacity}): C {c!r}, Rust {r!r}")
                     failed_paths.append(path)
                 elif c != r:

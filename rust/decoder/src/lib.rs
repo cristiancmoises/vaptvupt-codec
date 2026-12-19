@@ -9,10 +9,12 @@
 //! It decodes RAW, RLE and COMPRESSED blocks, ENTROPY blocks with the
 //! current SEQ ('S') and SEQ_V2 ('T') tags and every literal format, the
 //! legacy 'H', 'A', 'I' and 'C' tags of format v0.3-v0.7, the XXH64 footer
-//! and both BCJ inverses.
+//! and both BCJ inverses. [`StreamDecoder`] decodes one frame from input
+//! that arrives in chunks.
 //!
 //! Only legacy ENTROPY blocks allocate: a literal buffer of up to 64 KiB and,
-//! for 'C', up to 257 decode tables of 16 KiB. Allocation failure returns
+//! for 'C', up to 257 decode tables of 16 KiB. [`StreamDecoder`] also keeps
+//! a buffer of pending input. Allocation failure returns
 //! [`Error::OutOfMemory`]. Other blocks use at most about 66 KiB of stack.
 //!
 //! ```
@@ -30,6 +32,9 @@ extern crate alloc;
 pub mod bcj;
 mod entropy;
 mod legacy;
+mod stream;
+
+pub use stream::{Progress, StreamDecoder};
 
 use vaptvupt_xxh64 as xxh64;
 
@@ -51,8 +56,11 @@ pub enum Error {
     Overflow,
     /// A frame does not start with [`MAGIC`] (`VV_ERR_BAD_MAGIC`).
     BadMagic,
-    /// A legacy ENTROPY block's buffers could not be allocated (`VV_ERR_NOMEM`).
+    /// A legacy ENTROPY block's buffers, or the streaming input buffer,
+    /// could not be allocated (`VV_ERR_NOMEM`).
     OutOfMemory,
+    /// A streaming call passed a different output buffer (`VV_ERR_PARAM`).
+    Param,
 }
 
 impl Error {
@@ -63,6 +71,7 @@ impl Error {
             Error::OutOfMemory => -3,
             Error::Overflow => -4,
             Error::BadMagic => -5,
+            Error::Param => -6,
         }
     }
 }
@@ -99,11 +108,6 @@ fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8], Error> {
     Ok(head)
 }
 
-fn read_u24(input: &mut &[u8]) -> Result<usize, Error> {
-    let b = take(input, 3)?;
-    Ok(usize::from(b[0]) | usize::from(b[1]) << 8 | usize::from(b[2]) << 16)
-}
-
 /// Largest valid match distance for a window, or `None` outside 10..=24.
 fn max_offset(window_log: u8) -> Option<usize> {
     match window_log {
@@ -113,13 +117,8 @@ fn max_offset(window_log: u8) -> Option<usize> {
     }
 }
 
-fn decode_frame(
-    input: &mut &[u8],
-    dst: &mut [u8],
-    frame_start: usize,
-    options: Options,
-) -> Result<usize, Error> {
-    let header = take(input, HEADER_LEN)?;
+/// Validate a frame header and return its flags and window.
+fn parse_header(header: &[u8]) -> Result<(u8, Window), Error> {
     if u32::from_le_bytes([header[0], header[1], header[2], header[3]]) != MAGIC {
         return Err(Error::BadMagic);
     }
@@ -131,56 +130,111 @@ fn decode_frame(
         max_offset: max_offset(header[7]).ok_or(Error::Corrupt)?,
         offset_bytes: if header[7] > 16 { 3 } else { 2 },
     };
+    Ok((flags, window))
+}
 
+/// Read a block header and check its decoded size against `room`.
+/// Returns the packed header and the decoded size.
+fn block_header(header: &[u8], room: usize) -> Result<(u32, usize), Error> {
+    let packed = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+    let size = ((packed >> 3) & 0x1F_FFFF) as usize;
+    if size > MAX_BLOCK_SIZE || size > room {
+        return Err(Error::Overflow);
+    }
+    Ok((packed, size))
+}
+
+/// Length of the block body that follows its 4-byte header, or `None` when
+/// `rest` is too short to hold the compressed size field.
+fn body_len(packed: u32, size: usize, rest: &[u8]) -> Option<usize> {
+    match packed & 3 {
+        0 => Some(size),
+        2 => Some(1),
+        _ => rest
+            .get(..3)
+            .map(|b| 3 + (usize::from(b[0]) | usize::from(b[1]) << 8 | usize::from(b[2]) << 16)),
+    }
+}
+
+/// Decode one block body into `dst[written..written + size]`. Matches may
+/// reach back to `frame_start`.
+fn decode_block(
+    packed: u32,
+    size: usize,
+    body: &[u8],
+    dst: &mut [u8],
+    frame_start: usize,
+    written: usize,
+    window: Window,
+) -> Result<(), Error> {
+    let block_end = written + size;
+    let frame = &mut dst[frame_start..block_end];
+    let start = written - frame_start;
+    let end = match packed & 3 {
+        0 => {
+            frame[start..].copy_from_slice(body);
+            return Ok(());
+        }
+        2 => {
+            frame[start..].fill(body[0]);
+            return Ok(());
+        }
+        1 => decode_tokens(&body[3..], None, frame, start, window)?,
+        _ => {
+            let (&tag, payload) = body[3..].split_first().ok_or(Error::Corrupt)?;
+            match tag {
+                b'S' | b'T' => {
+                    entropy::decode_sequences(payload, frame, start, tag == b'T', window.max_offset)
+                        .map_err(|_| Error::Corrupt)?
+                }
+                b'H' | b'A' | b'I' | b'C' => {
+                    legacy::decode_block(tag, payload, frame, start, window)?
+                }
+                _ => return Err(Error::Corrupt),
+            }
+        }
+    };
+    if end != frame.len() {
+        return Err(Error::Corrupt);
+    }
+    Ok(())
+}
+
+/// Check a footer's magic and, when `expected` is given, its checksum.
+fn check_footer(footer: &[u8], expected: Option<u64>) -> Result<(), Error> {
+    let checksum = u64::from_le_bytes(footer[..8].try_into().unwrap_or([0; 8]));
+    if u32::from_le_bytes([footer[8], footer[9], footer[10], footer[11]]) != FOOTER_MAGIC {
+        return Err(Error::Corrupt);
+    }
+    if expected.is_some_and(|sum| sum != checksum) {
+        return Err(Error::Corrupt);
+    }
+    Ok(())
+}
+
+/// The checksum covers the transformed bytes; invert BCJ once per frame.
+fn finish(frame: &mut [u8], flags: u8) {
+    if flags & 4 != 0 {
+        bcj::x86(frame, 0, false);
+    }
+    if flags & 8 != 0 {
+        bcj::arm64(frame, 0, false);
+    }
+}
+
+fn decode_frame(
+    input: &mut &[u8],
+    dst: &mut [u8],
+    frame_start: usize,
+    options: Options,
+) -> Result<usize, Error> {
+    let (flags, window) = parse_header(take(input, HEADER_LEN)?)?;
     let mut written = frame_start;
     loop {
-        let packed = u32::from_le_bytes(take(input, 4)?.try_into().unwrap_or([0; 4]));
-        let size = ((packed >> 3) & 0x1F_FFFF) as usize;
-        if size > MAX_BLOCK_SIZE || size > dst.len() - written {
-            return Err(Error::Overflow);
-        }
-        let block_end = written + size;
-        match packed & 3 {
-            0 => dst[written..block_end].copy_from_slice(take(input, size)?),
-            2 => dst[written..block_end].fill(take(input, 1)?[0]),
-            1 => {
-                let csz = read_u24(input)?;
-                let tokens = take(input, csz)?;
-                let frame = &mut dst[frame_start..block_end];
-                let end = decode_tokens(tokens, None, frame, written - frame_start, window)?;
-                if end != frame.len() {
-                    return Err(Error::Corrupt);
-                }
-            }
-            _ => {
-                let csz = read_u24(input)?;
-                if csz < 1 {
-                    return Err(Error::Corrupt);
-                }
-                let payload = take(input, csz)?;
-                let (tag, body) = (payload[0], &payload[1..]);
-                let frame = &mut dst[frame_start..block_end];
-                let start = written - frame_start;
-                let end = match tag {
-                    b'S' | b'T' => entropy::decode_sequences(
-                        body,
-                        frame,
-                        start,
-                        tag == b'T',
-                        window.max_offset,
-                    )
-                    .map_err(|_| Error::Corrupt)?,
-                    b'H' | b'A' | b'I' | b'C' => {
-                        legacy::decode_block(tag, body, frame, start, window)?
-                    }
-                    _ => return Err(Error::Corrupt),
-                };
-                if end != frame.len() {
-                    return Err(Error::Corrupt);
-                }
-            }
-        }
-        written = block_end;
+        let (packed, size) = block_header(take(input, 4)?, dst.len() - written)?;
+        let body = take(input, body_len(packed, size, input).ok_or(Error::Corrupt)?)?;
+        decode_block(packed, size, body, dst, frame_start, written, window)?;
+        written += size;
         if packed & 4 != 0 {
             break;
         }
@@ -188,22 +242,10 @@ fn decode_frame(
 
     let frame = &mut dst[frame_start..written];
     if flags & 1 != 0 {
-        let footer = take(input, FOOTER_LEN)?;
-        let checksum = u64::from_le_bytes(footer[..8].try_into().unwrap_or([0; 8]));
-        if u32::from_le_bytes([footer[8], footer[9], footer[10], footer[11]]) != FOOTER_MAGIC {
-            return Err(Error::Corrupt);
-        }
-        if !options.skip_checksum && xxh64::hash(frame, 0) != checksum {
-            return Err(Error::Corrupt);
-        }
+        let expected = (!options.skip_checksum).then(|| xxh64::hash(frame, 0));
+        check_footer(take(input, FOOTER_LEN)?, expected)?;
     }
-    // The checksum covers the transformed bytes; invert once per frame.
-    if flags & 4 != 0 {
-        bcj::x86(frame, 0, false);
-    }
-    if flags & 8 != 0 {
-        bcj::arm64(frame, 0, false);
-    }
+    finish(frame, flags);
     Ok(written)
 }
 
