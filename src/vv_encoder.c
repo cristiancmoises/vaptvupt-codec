@@ -1964,7 +1964,12 @@ static size_t emit_block(const uint8_t *src, size_t block_start, size_t braw,
                 wm_max(&wm->lit, lit_count);
                 wm_max(&wm->stripped, stripped_len);
             }
-            if (lit_count > 0) {
+            /* The legacy literal-block header stores the literal count
+             * and coded size in 16 bits each, and the coded size is
+             * always smaller than the count. Larger literal sets would
+             * wrap the count and produce an undecodable block, so leave
+             * them to the COMPRESSED or RAW fallback. */
+            if (lit_count > 0 && lit_count <= 0xFFFF) {
                 vva_error_t aerr = vva_encode4(lit_buf, lit_count,
                                                 ent_buf2, ent_cap2, &ent_len);
                 if (aerr == VVA_OK) ent_tag = VV_ENTROPY_ANS4;

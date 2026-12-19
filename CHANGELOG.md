@@ -8,6 +8,18 @@ The Rust port proceeds module by module. Each module must match the C
 codec byte for byte before it replaces C code; the C library and its ABI
 remain the supported interface until the port is complete.
 
+Fixed in the C encoder:
+
+- Balanced and extreme frames in format v1 (an explicit window, or the
+  v2.46.5 compatibility flag) could fail to decode with `VV_ERR_CORRUPT`.
+  When sequence coding was weak, a block could fall back to the legacy
+  literal-only 'I'/'A' layout, whose 16-bit literal count wrapped for
+  blocks with more than 65535 literals, as with 1 MiB of 28 to 48 roughly
+  uniform symbols. Such blocks now use the COMPRESSED or RAW fallback.
+  Output is unchanged wherever it was decodable; the ratio gate reports
+  every fixture within ±0 bytes. `test_large_boundary` reproduces both
+  failing cases.
+
 - Add a Rust frame decoder (`rust/decoder`) for RAW, RLE and COMPRESSED
   blocks, multi-frame input, 2- and 3-byte offsets, the XXH64 footer,
   `--fast` checksum skipping and both BCJ inverses. The crate forbids

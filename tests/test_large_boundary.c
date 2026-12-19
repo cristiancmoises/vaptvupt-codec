@@ -85,6 +85,40 @@ static int test_boundary(size_t prefix_len, size_t tail_len, unsigned seed, cons
     return 0;
 }
 
+/* Balanced v1 frames with an explicit window could route a block whose
+ * literal set exceeds 65535 bytes to the legacy literal-only path ('I'/'A'),
+ * whose 16-bit count field wrapped and made the frame undecodable. A
+ * 32-symbol uniform input reaches that path when SEQ coding is weak
+ * (v2.65.14 and earlier failed to decode both cases with VV_ERR_CORRUPT). */
+static int test_literal_block_count(uint8_t window_log, const char *label) {
+    size_t total = 1u << 20;
+    uint8_t *in = (uint8_t *)malloc(total);
+    size_t cap = vv_compress_bound(total) + 4096;
+    uint8_t *cmp = (uint8_t *)malloc(cap);
+    uint8_t *out = (uint8_t *)malloc(total + 64);
+    int bad = 1;
+    if (in && cmp && out) {
+        uint64_t x = 0x9E3779B97F4A7C15ull;
+        for (size_t i = 0; i < total; i++) {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            in[i] = (uint8_t)((x >> 32) % 32);
+        }
+        vv_options_t opts;
+        vv_default_options(&opts);
+        opts.mode = VV_MODE_BALANCED;
+        opts.window_log = window_log;
+        int64_t cmp_len = vv_compress(in, total, cmp, cap, &opts);
+        int64_t out_len = cmp_len > 0 ? vv_decompress(cmp, (size_t)cmp_len, out, total + 64) : -1;
+        bad = out_len != (int64_t)total || memcmp(in, out, total) != 0;
+        printf("  %s  %s  (cmp=%ld, decoded=%ld)\n", bad ? "FAIL" : "PASS", label,
+               (long)cmp_len, (long)out_len);
+    }
+    free(in); free(cmp); free(out);
+    return bad;
+}
+
 int main(void) {
     int failures = 0;
 
@@ -112,11 +146,15 @@ int main(void) {
     /* Exactly 2× LL_MAX boundary */
     failures += test_boundary(1048576, 131070, 42, "tail_2xLLMAX");
 
+    /* Literal-only fallback with more than 65535 literals */
+    failures += test_literal_block_count(16, "literal_block_count (window 16)");
+    failures += test_literal_block_count(20, "literal_block_count (window 20)");
+
     printf("═══════════════════════════════════════════════════════════════\n");
     if (failures == 0) {
-        printf("Results: ALL 7 cases passed\n");
+        printf("Results: ALL 9 cases passed\n");
         return 0;
     }
-    printf("Results: %d/7 FAILED\n", failures);
+    printf("Results: %d/9 FAILED\n", failures);
     return 1;
 }
