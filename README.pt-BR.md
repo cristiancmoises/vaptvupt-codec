@@ -33,7 +33,7 @@ e [calcular o checksum XXH64](rust/xxh64) sem alocar memória. Para processar da
 `Xxh64::new(0)`, chame `update` para cada parte e leia o checksum com `digest`.
 A árvore de desenvolvimento inclui um [decodificador de quadros em Rust](rust/decoder)
 que lê a saída atual de todos os modos, de uma vez ou em partes, e um
-[codificador em Rust](rust/encoder) cuja saída FAST é idêntica à do codificador C,
+[codificador em Rust](rust/encoder) cuja saída FAST e balanced é idêntica à do codificador C,
 etapas da migração para Rust prevista para a 3.0.0. Execute
 `make rust-checksum-test rust-tokens-test rust-decoder-test rust-decoder-parity
 rust-encoder-test rust-encoder-parity` para verificar os componentes

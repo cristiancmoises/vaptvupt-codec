@@ -65,8 +65,19 @@ Fixed in the C encoder:
   counterpart on seeded literal strings (including a Fibonacci
   distribution that forces depth limiting), on token streams from C FAST
   frames and on hand-built edge cases, at generous, exact and one-byte-short
-  capacities. The balanced parser and block race that use these coders
-  follow.
+  capacities.
+- Extend the Rust encoder to balanced mode, byte-identical to
+  `vv_compress`: the depth-24 chain walk with its offset-cost rule, the
+  hash4 and hash3 fallbacks of format v2, the one-step lazy parser, the
+  128 KiB window trial that picks the 1 MiB window and binary handling,
+  the 256 KiB window for inputs of 3 MiB or more, and the per-block race
+  between SEQ/SEQ_V2, literal-only, plain-token and RAW blocks.
+  `Options` gains `format_v2` and `compat_v246_5`; only extreme mode
+  still returns `Error::Unsupported`. `make rust-encoder-parity` adds 12
+  balanced option sets and inputs that select each window rule and the
+  literal-only fallback. On the test host balanced Rust encoding ran at
+  34-55% of the C encoder's speed on text, source and noise and on par on
+  x86 code.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

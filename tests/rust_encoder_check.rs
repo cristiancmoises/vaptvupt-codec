@@ -29,6 +29,8 @@ fn parse(spec: &str) -> Option<Options> {
             "d" => o.depth = n()?,
             "a" => o.accel = n()?,
             "r" => o.no_rep = n()? != 0,
+            "v" => o.format_v2 = n()? != 0,
+            "k" => o.compat_v246_5 = n()? != 0,
             "f" => {
                 o.filter = match value {
                     "x" => Filter::X86,

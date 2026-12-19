@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Compare the Rust FAST encoder with vv_compress byte for byte.
+"""Compare the Rust FAST and balanced encoders with vv_compress byte for byte.
 
 Seeded inputs (the corpus of tests/rust_decoder_parity.py plus block, page
 and hash-boundary sizes and executable headers) are compressed with every
@@ -30,6 +30,10 @@ CONFIGS = [
     "m=0", "c=0", "w=10", "w=12", "w=16", "w=17", "w=20", "w=24",
     "d=1", "d=8", "d=300", "a=1", "a=7", "a=64", "a=100", "r=1",
     "f=x", "f=a", "f=auto", "w=20,d=16,a=1,r=1,c=0", "w=24,f=auto,a=3",
+    # Balanced: adaptive window and format, explicit windows, format v2,
+    # the v2.46.5 compat flag and the parser options.
+    "m=1", "m=1,c=0", "m=1,w=10", "m=1,w=17", "m=1,w=24", "m=1,v=1", "m=1,k=1",
+    "m=1,v=1,k=1,w=20", "m=1,d=4,a=8", "m=1,r=1", "m=1,f=auto", "m=1,d=64,v=1",
 ]
 
 
@@ -67,6 +71,10 @@ def corpus(rng):
         data[f"text{n}"] = (text * (n // len(text) + 1))[:n]
     data["long"] = (data["source"] + data["noise"]) * 12  # several 1 MiB blocks
     data["late-match"] = data["noise"][:65000] * 3  # matches only after 64 KiB
+    data["far-repeat"] = data["mixed"][:70000] * 2  # the window trial picks 1 MiB
+    data["big-text"] = (text * 80)[:3_300_000]  # balanced widens the window to 256 KiB
+    # Weak SEQ blocks whose literal-only fallback would exceed 65535 literals.
+    data["uniform32"] = bytes(rng.randrange(32) for _ in range(1 << 20))
     elf = bytearray(64)
     elf[:4] = b"\x7fELF"
     elf[5] = 1
@@ -126,7 +134,7 @@ def main():
             for line in failures[:40]:
                 print("  " + line, file=sys.stderr)
             return 1
-        print(f"PASS: Rust and C FAST encoders agree on {len(cases)} cases")
+        print(f"PASS: Rust and C encoders agree on {len(cases)} cases")
         return 0
 
 

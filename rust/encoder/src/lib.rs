@@ -6,16 +6,20 @@
 //! Compress VaptVupt frames into a caller-owned buffer, following
 //! `vv_compress` in `src/vv_encoder.c` byte for byte.
 //!
-//! This stage of the Rust port implements FAST mode: plain-token
-//! COMPRESSED blocks, RAW fallback, every window size, the XXH64 footer,
-//! the chain-depth, acceleration and rep-match options, and the x86 and
-//! ARM64 BCJ filters including automatic detection. Balanced and extreme
-//! modes return [`Error::Unsupported`] until their entropy stages are
-//! ported.
+//! FAST mode emits plain-token COMPRESSED blocks with RAW fallback.
+//! Balanced mode adds the lazy parser, the adaptive window and format v2
+//! decisions, and a per-block race between SEQ/SEQ_V2 entropy blocks,
+//! legacy literal-only blocks, plain tokens and RAW. Both modes support
+//! every window size, the XXH64 footer, the chain-depth, acceleration and
+//! rep-match options, and the x86 and ARM64 BCJ filters including automatic
+//! detection. Extreme mode returns [`Error::Unsupported`] until its optimal
+//! parser is ported.
 //!
-//! The encoder allocates a 1 MiB hash table, a chain of up to
-//! `4 << window_log` bytes, a token buffer of about one block and, with a
-//! BCJ filter, a copy of the input. Allocation failure returns
+//! The encoder allocates a 1 MiB hash table, chains of up to
+//! `4 << window_log` bytes (up to three in balanced mode on binary input),
+//! a token buffer of about one block, about 6 MiB of entropy scratch per
+//! 1 MiB block in balanced mode and, with a BCJ filter, a copy of the
+//! input. Allocation failure returns
 //! [`Error::OutOfMemory`]. Buffers that held input-derived bytes are
 //! cleared before they are freed, on a best-effort basis.
 //!
@@ -33,7 +37,7 @@
 extern crate alloc;
 
 pub mod entropy;
-mod fast;
+mod lz;
 
 use alloc::vec::Vec;
 use vaptvupt_decoder::{bcj, FOOTER_MAGIC, MAGIC, MAX_BLOCK_SIZE};
@@ -111,6 +115,12 @@ pub struct Options {
     pub accel: u32,
     /// Disable rep-match probing.
     pub no_rep: bool,
+    /// Balanced and extreme: always use format v2 ('T' blocks, 3-byte
+    /// matches), which needs a v2.33.0+ decoder (`format_v2`).
+    pub format_v2: bool,
+    /// Keep output readable by v2.46.5 decoders: no 4-stream Huffman
+    /// literals and no automatic format v2 (`compat_v246_5_decoder`).
+    pub compat_v246_5: bool,
 }
 
 impl Default for Options {
@@ -123,6 +133,8 @@ impl Default for Options {
             depth: 0,
             accel: 0,
             no_rep: false,
+            format_v2: false,
+            compat_v246_5: false,
         }
     }
 }
@@ -193,7 +205,7 @@ pub fn compress(src: &[u8], dst: &mut [u8], options: &Options) -> Result<usize, 
     if src.len() > MAX_INPUT {
         return Err(Error::Overflow);
     }
-    if options.mode != Mode::Fast {
+    if options.mode == Mode::Extreme {
         return Err(Error::Unsupported);
     }
     // An explicit filter is recorded even for empty input, as in C.
@@ -219,7 +231,87 @@ pub fn compress(src: &[u8], dst: &mut [u8], options: &Options) -> Result<usize, 
     result
 }
 
-/// `vv_compress_inner` for FAST mode.
+/// Frame parameters resolved from the options and, in balanced mode, the
+/// adaptive decisions of `vv_compress_inner`.
+struct Plan {
+    window_log: u8,
+    parse: lz::Parse,
+    min_match: usize,
+    v2: bool,
+    hash4: bool,
+}
+
+/// `vv_compress_inner`'s window trial: FAST-style token sizes of the first
+/// 128 KiB with 64 KiB and 1 MiB windows, 0 for an early RAW bail.
+fn window_trial(src: &[u8]) -> Result<[usize; 2], Error> {
+    let len = src.len().min(131_072);
+    let mut buf = zeroed(len + len / 255 + 1024, 0u8)?;
+    let mut sizes = [0; 2];
+    for (size, window_log) in sizes.iter_mut().zip([16, 20]) {
+        let cfg = lz::Config {
+            window_log,
+            depth: 4,
+            accel: 2,
+            no_rep: false,
+            single_probe: false,
+            hash4: false,
+            hash3: false,
+            v2_cap: false,
+            page: false,
+        };
+        let mut m = lz::Matcher::new(cfg, len)?;
+        *size =
+            lz::compress_block(src, 0, len, &mut buf, &mut m, lz::Parse::Greedy, 4).unwrap_or(0);
+    }
+    scrub(&mut buf);
+    Ok(sizes)
+}
+
+fn plan(src: &[u8], options: &Options) -> Result<Plan, Error> {
+    let explicit = options.window_log;
+    let mut window_log = if explicit == 0 { 16 } else { explicit };
+    if options.mode == Mode::Fast {
+        return Ok(Plan {
+            window_log,
+            parse: lz::Parse::Greedy,
+            min_match: 4,
+            v2: false,
+            hash4: false,
+        });
+    }
+    let mut hash4 = false;
+    if explicit == 0 && src.len() > 65536 {
+        let [sz16, sz20] = window_trial(src)?;
+        if sz20 > 0 && sz16 > 0 && sz20 < sz16 * 97 / 100 {
+            window_log = 20;
+        }
+        // Binary-like input: the better trial ratio is below 2:1.
+        let best = if sz20 > 0 && sz20 < sz16 { sz20 } else { sz16 };
+        hash4 = best == 0 || best * 2 > src.len().min(131_072);
+    }
+    let v2 = options.format_v2 || (hash4 && !options.compat_v246_5);
+    if explicit == 0 && !v2 && window_log == 16 && src.len() >= 3 << 20 {
+        window_log = 18;
+    }
+    Ok(Plan {
+        window_log,
+        parse: lz::Parse::Lazy,
+        min_match: if v2 { 3 } else { 4 },
+        v2,
+        hash4,
+    })
+}
+
+/// Working buffers of one frame.
+struct Scratch {
+    tokens: Vec<u8>,
+    /// Sequence-coded block (`ent_buf`, all of `ent_cap`).
+    seq: Vec<u8>,
+    /// Literal-only entropy section (`ent_buf + ent_cap / 2`).
+    lit: Vec<u8>,
+}
+
+/// `vv_compress_inner` for FAST and balanced modes.
 fn compress_frame(
     src: &[u8],
     dst: &mut [u8],
@@ -229,31 +321,51 @@ fn compress_frame(
     if dst.len() < HEADER_LEN + FOOTER_LEN + 16 {
         return Err(Error::Overflow);
     }
-    let window_log = if options.window_log == 0 {
-        16
-    } else {
-        options.window_log
-    };
+    let fast = options.mode == Mode::Fast;
+    let plan = plan(src, options)?;
     let depth = match options.depth {
-        0 => 4,
+        0 if fast => 4,
+        0 => 24,
         d => d.min(4096),
     };
     let accel = match options.accel {
-        0 => 2,
+        0 if fast => 2,
+        0 => 1,
         a => a.min(64),
     };
 
     let flags = u8::from(options.checksum)
         | if filter == Filter::X86 { 4 } else { 0 }
         | if filter == Filter::Arm64 { 8 } else { 0 };
+    let mode_hint = options.mode as u8;
     dst[..4].copy_from_slice(&MAGIC.to_le_bytes());
-    dst[4..8].copy_from_slice(&[1, flags, 0, window_log]);
+    dst[4..8].copy_from_slice(&[1, flags, mode_hint, plan.window_log]);
     dst[8..16].copy_from_slice(&(src.len() as u64).to_le_bytes());
     let mut op = HEADER_LEN;
 
-    let mut matcher = fast::Matcher::new(window_log, src.len(), depth, accel, options.no_rep)?;
+    let cfg = lz::Config {
+        window_log: plan.window_log,
+        depth,
+        accel,
+        no_rep: options.no_rep,
+        single_probe: fast,
+        hash4: plan.hash4,
+        hash3: plan.v2 && plan.hash4,
+        v2_cap: plan.v2,
+        page: fast && src.len() <= 65536,
+    };
+    let mut matcher = lz::Matcher::new(cfg, src.len())?;
     let block_bound = src.len().min(MAX_BLOCK_SIZE);
-    let mut tmp = zeroed(block_bound + block_bound / 255 + 1024, 0u8)?;
+    let ent_cap = if fast {
+        0
+    } else {
+        2 * entropy::bound(block_bound)
+    };
+    let mut scratch = Scratch {
+        tokens: zeroed(block_bound + block_bound / 255 + 1024, 0u8)?,
+        seq: zeroed(ent_cap, 0u8)?,
+        lit: zeroed(ent_cap / 2, 0u8)?,
+    };
 
     if src.is_empty() {
         dst[op..op + 4].copy_from_slice(&4u32.to_le_bytes());
@@ -263,16 +375,21 @@ fn compress_frame(
     let mut start = 0;
     while start < src.len() {
         let len = (src.len() - start).min(MAX_BLOCK_SIZE);
-        let last = start + len == src.len();
-        match emit_block(
-            src,
+        let block = Block {
             start,
             len,
-            last,
+            last: start + len == src.len(),
+        };
+        let emitted = emit_block(
+            src,
+            block,
+            &plan,
+            options,
             &mut matcher,
-            &mut tmp,
+            &mut scratch,
             &mut dst[op..],
-        ) {
+        );
+        match emitted {
             Some(n) => op += n,
             None => {
                 result = Err(Error::Overflow);
@@ -281,7 +398,9 @@ fn compress_frame(
         }
         start += len;
     }
-    scrub(&mut tmp);
+    scrub(&mut scratch.tokens);
+    scrub(&mut scratch.seq);
+    scrub(&mut scratch.lit);
     result?;
 
     if options.checksum {
@@ -295,37 +414,170 @@ fn compress_frame(
     Ok(op)
 }
 
-/// `emit_block` for FAST mode: a COMPRESSED block, or RAW when tokens do
-/// not save space. `None` when `dst` is too small.
-fn emit_block(
-    src: &[u8],
+#[derive(Clone, Copy)]
+struct Block {
     start: usize,
     len: usize,
     last: bool,
-    matcher: &mut fast::Matcher,
-    tmp: &mut [u8],
-    dst: &mut [u8],
-) -> Option<usize> {
-    let header = |kind: u32| (kind | u32::from(last) << 2 | (len as u32) << 3).to_le_bytes();
-    match fast::compress_block(src, start, len, tmp, matcher) {
-        Some(csz) if csz < len => {
-            if 7 + csz > dst.len() {
-                return None;
+}
+
+/// Write a block header and payload parts into `dst`, or `None` if they do
+/// not fit.
+fn put(dst: &mut [u8], kind: u32, block: Block, parts: &[&[u8]]) -> Option<usize> {
+    let total = 4 + parts.iter().map(|p| p.len()).sum::<usize>();
+    if total > dst.len() {
+        return None;
+    }
+    let header = kind | u32::from(block.last) << 2 | (block.len as u32) << 3;
+    dst[..4].copy_from_slice(&header.to_le_bytes());
+    let mut n = 4;
+    for p in parts {
+        dst[n..n + p.len()].copy_from_slice(p);
+        n += p.len();
+    }
+    Some(n)
+}
+
+/// `extract_literals`: the literal bytes of a token stream and the stream
+/// without them, or `None` if the stream is malformed.
+fn extract_literals(mut t: &[u8], offset_bytes: usize) -> Option<(Vec<u8>, Vec<u8>)> {
+    fn ext(t: &mut &[u8], out: &mut Vec<u8>) -> Option<usize> {
+        let mut sum = 0;
+        loop {
+            let (&b, rest) = t.split_first()?;
+            *t = rest;
+            out.push(b);
+            sum += usize::from(b);
+            if b < 255 || t.is_empty() {
+                return Some(sum);
             }
-            dst[..4].copy_from_slice(&header(1));
-            dst[4..7].copy_from_slice(&(csz as u32).to_le_bytes()[..3]);
-            dst[7..7 + csz].copy_from_slice(&tmp[..csz]);
-            Some(7 + csz)
-        }
-        _ => {
-            if 4 + len > dst.len() {
-                return None;
-            }
-            dst[..4].copy_from_slice(&header(0));
-            dst[4..4 + len].copy_from_slice(&src[start..start + len]);
-            Some(4 + len)
         }
     }
+    let (mut lits, mut stripped) = (Vec::new(), Vec::new());
+    while let Some((&token, rest)) = t.split_first() {
+        t = rest;
+        stripped.push(token);
+        let mut ll = usize::from(token >> 4);
+        if ll == 15 {
+            ll += ext(&mut t, &mut stripped)?;
+        }
+        let (run, rest) = t.split_at_checked(ll)?;
+        lits.extend_from_slice(run);
+        t = rest;
+        if t.is_empty() {
+            break;
+        }
+        let (offset, rest) = t.split_at_checked(offset_bytes)?;
+        stripped.extend_from_slice(offset);
+        t = rest;
+        if token & 15 == 15 {
+            ext(&mut t, &mut stripped)?;
+        }
+    }
+    Some((lits, stripped))
+}
+
+/// `emit_block`. FAST: a COMPRESSED block, or RAW when tokens do not save
+/// space. Balanced: the smallest of a SEQ block, a literal-only entropy
+/// block, a COMPRESSED block and RAW. `None` when `dst` is too small.
+fn emit_block(
+    src: &[u8],
+    block: Block,
+    plan: &Plan,
+    options: &Options,
+    matcher: &mut lz::Matcher,
+    scratch: &mut Scratch,
+    dst: &mut [u8],
+) -> Option<usize> {
+    let Block { start, len, .. } = block;
+    let raw = &src[start..start + len];
+    let csz = lz::compress_block(
+        src,
+        start,
+        len,
+        &mut scratch.tokens,
+        matcher,
+        plan.parse,
+        plan.min_match,
+    )
+    .unwrap_or(0);
+    let tokens = &scratch.tokens[..csz];
+    let size3 = |n: usize| (n as u32).to_le_bytes();
+    if options.mode == Mode::Fast {
+        if csz == 0 || csz >= len {
+            return put(dst, 0, block, &[raw]);
+        }
+        return put(dst, 1, block, &[&size3(csz)[..3], tokens]);
+    }
+
+    // Balanced: an entropy stage can still win slightly above raw size.
+    if csz == 0 || csz >= len + len / 8 {
+        return put(dst, 0, block, &[raw]);
+    }
+    let offset_bytes = if plan.window_log > 16 { 3 } else { 2 };
+    let seq = entropy::sequences(
+        tokens,
+        &mut scratch.seq,
+        offset_bytes,
+        plan.v2,
+        options.compat_v246_5,
+    )
+    .ok();
+    let seq_size = seq.map_or(usize::MAX, |n| 8 + n);
+
+    // Literal-only entropy ('I', else 'A'), v1 only and only when SEQ is
+    // weak. Its header stores the literal count and the smaller coded size
+    // in 16 bits each.
+    let mut lit_block = None;
+    if !plan.v2 && (seq.is_none() || seq_size >= len * 7 / 8) {
+        if let Some((lits, stripped)) = extract_literals(tokens, offset_bytes) {
+            if !lits.is_empty() && lits.len() <= 0xFFFF {
+                let coded = entropy::ans4(&lits, &mut scratch.lit)
+                    .map(|n| (b'I', n))
+                    .or_else(|_| entropy::ans(&lits, &mut scratch.lit).map(|n| (b'A', n)));
+                if let Ok((tag, n)) = coded {
+                    lit_block = Some((tag, n, lits.len(), stripped));
+                }
+            }
+        }
+    }
+    let lit_size = lit_block
+        .as_ref()
+        .map_or(usize::MAX, |(_, n, _, s)| 12 + n + s.len());
+    let plain_size = (7 + csz).min(4 + len);
+
+    if let Some(n) = seq {
+        if seq_size <= lit_size && seq_size < plain_size {
+            let tag = if plan.v2 { b'T' } else { b'S' };
+            return put(
+                dst,
+                3,
+                block,
+                &[&size3(1 + n)[..3], &[tag], &scratch.seq[..n]],
+            );
+        }
+    }
+    if let Some((tag, n, count, stripped)) = &lit_block {
+        if !plan.v2 && lit_size < plain_size {
+            return put(
+                dst,
+                3,
+                block,
+                &[
+                    &size3(5 + n + stripped.len())[..3],
+                    &[*tag],
+                    &(*count as u16).to_le_bytes(),
+                    &(*n as u16).to_le_bytes(),
+                    &scratch.lit[..*n],
+                    stripped,
+                ],
+            );
+        }
+    }
+    if !plan.v2 && csz < len {
+        return put(dst, 1, block, &[&size3(csz)[..3], tokens]);
+    }
+    put(dst, 0, block, &[raw])
 }
 
 #[cfg(test)]
@@ -391,6 +643,50 @@ mod tests {
     }
 
     #[test]
+    fn balanced_round_trips_text_binary_and_format_v2() {
+        let text: Vec<u8> = b"the quick brown fox jumps over the lazy dog 0123456789\n"
+            .iter()
+            .cycle()
+            .take(1_500_000)
+            .copied()
+            .collect();
+        let mut binary = vec![0u8; 400_000];
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        for (i, b) in binary.iter_mut().enumerate() {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *b = if i % 16 < 6 {
+                (i / 16) as u8
+            } else {
+                x as u8 & 7
+            };
+        }
+        let balanced = Options::default();
+        for input in [&text[..], &text[..5000], &binary[..], b"abc"] {
+            roundtrip(input, &balanced);
+            roundtrip(
+                input,
+                &Options {
+                    format_v2: true,
+                    ..balanced
+                },
+            );
+            roundtrip(
+                input,
+                &Options {
+                    compat_v246_5: true,
+                    window_log: 20,
+                    ..balanced
+                },
+            );
+        }
+        let frame = roundtrip(&text, &balanced);
+        assert_eq!(frame[6], 1);
+        assert!(frame.len() < text.len() / 50, "{}", frame.len());
+    }
+
+    #[test]
     fn writes_header_flags_and_footer() {
         let o = Options {
             filter: Filter::X86,
@@ -422,10 +718,11 @@ mod tests {
             ..fast()
         };
         assert_eq!(compress(b"x", &mut dst, &bad), Err(Error::Param));
-        assert_eq!(
-            compress(b"x", &mut dst, &Options::default()),
-            Err(Error::Unsupported)
-        );
+        let extreme = Options {
+            mode: Mode::Extreme,
+            ..Options::default()
+        };
+        assert_eq!(compress(b"x", &mut dst, &extreme), Err(Error::Unsupported));
         assert_eq!(
             compress(b"x", &mut dst[..43], &fast()),
             Err(Error::Overflow)

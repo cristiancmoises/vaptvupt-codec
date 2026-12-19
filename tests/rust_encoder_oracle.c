@@ -7,7 +7,8 @@
  *
  * OPTIONS is a comma-separated list of m=MODE (0 fast, 1 balanced,
  * 2 extreme), w=WINDOW_LOG, c=CHECKSUM, f=FILTER (n, x, a or auto),
- * d=DEPTH, a=ACCEL and r=NO_REP; omitted keys keep vv_default_options
+ * d=DEPTH, a=ACCEL, r=NO_REP, v=FORMAT_V2 and k=COMPAT_V246_5; omitted keys
+ * keep vv_default_options
  * except the mode, which defaults to fast.
  *
  * Usage: rust_encoder_oracle < CASES
@@ -52,6 +53,8 @@ static int parse(char *spec, vv_options_t *o) {
         else if (!strcmp(kv, "d")) o->depth_override = (uint32_t)n;
         else if (!strcmp(kv, "a")) o->accel = (uint32_t)n;
         else if (!strcmp(kv, "r")) o->no_rep = (int)n;
+        else if (!strcmp(kv, "v")) o->format_v2 = (int)n;
+        else if (!strcmp(kv, "k")) o->compat_v246_5_decoder = (int)n;
         else if (!strcmp(kv, "f")) {
             o->filter_x86 = !strcmp(v, "x");
             o->filter_arm64 = !strcmp(v, "a");
