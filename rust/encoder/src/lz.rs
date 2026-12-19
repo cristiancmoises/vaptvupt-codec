@@ -17,7 +17,7 @@ const MAX_MATCH: usize = 65535;
 /// Without a match for this many bytes, a block is stored raw.
 const RAW_BAIL: u32 = 1 << 17;
 
-fn read32(data: &[u8], at: usize) -> u32 {
+pub(crate) fn read32(data: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
 }
 
@@ -26,7 +26,7 @@ fn read24(data: &[u8], at: usize) -> u32 {
 }
 
 /// `hash_safe`: multiply-shift hash of 5 bytes, or of 4 when only 4 remain.
-fn hash(data: &[u8], pos: usize, end: usize) -> usize {
+pub(crate) fn hash(data: &[u8], pos: usize, end: usize) -> usize {
     let lo = read32(data, pos);
     if end - pos >= 5 {
         let v = u64::from(lo) | u64::from(data[pos + 4]) << 32;
@@ -45,13 +45,13 @@ fn hash3(data: &[u8], pos: usize) -> usize {
 }
 
 /// floor(log2(v)) with 0 mapped to 0 (`enc_ilog2`).
-fn ilog2(v: usize) -> i64 {
+pub(crate) fn ilog2(v: usize) -> i64 {
     i64::from(31 - ((v as u32) | 1).leading_zeros())
 }
 
 /// Number of equal leading bytes of `data[a..]` and `data[b..]`, at most
 /// `max`.
-fn extend(data: &[u8], a: usize, b: usize, max: usize) -> usize {
+pub(crate) fn extend(data: &[u8], a: usize, b: usize, max: usize) -> usize {
     let mut len = 0;
     while len + 8 <= max {
         let x = u64::from_le_bytes(data[a + len..a + len + 8].try_into().unwrap_or([0; 8]))
@@ -104,15 +104,15 @@ pub(crate) struct Config {
 
 pub(crate) struct Matcher {
     /// Latest position for each hash, or -1.
-    table: Vec<i32>,
+    pub(crate) table: Vec<i32>,
     /// Previous position with the same hash, indexed by `pos & mask`.
-    chain: Vec<i32>,
+    pub(crate) chain: Vec<i32>,
     side4: Option<Side>,
     side3: Option<Side>,
-    mask: usize,
+    pub(crate) mask: usize,
     rep: [u32; 3],
-    max_match: usize,
-    cfg: Config,
+    pub(crate) max_match: usize,
+    pub(crate) cfg: Config,
 }
 
 impl Matcher {
@@ -139,7 +139,7 @@ impl Matcher {
 
     /// `matcher_insert`, where `end - pos` may be 4, and, with `end` set to
     /// `pos + 5`, `matcher_insert_fast`.
-    fn insert(&mut self, data: &[u8], pos: usize, end: usize) {
+    pub(crate) fn insert(&mut self, data: &[u8], pos: usize, end: usize) {
         if pos + 4 > end {
             return;
         }
@@ -309,7 +309,7 @@ impl Matcher {
         best
     }
 
-    fn update_rep(&mut self, offset: u32) {
+    pub(crate) fn update_rep(&mut self, offset: u32) {
         if offset != self.rep[0] {
             self.rep = [offset, self.rep[0], self.rep[1]];
         }
@@ -327,7 +327,7 @@ fn write_ext(out: &mut [u8], mut op: usize, mut value: usize) -> usize {
 }
 
 /// `emit_seq`: token, literal run and, when `ml > 0`, offset and length.
-fn emit_seq(
+pub(crate) fn emit_seq(
     out: &mut [u8],
     mut op: usize,
     lits: &[u8],
@@ -364,8 +364,9 @@ fn emit_seq(
 pub(crate) enum Parse {
     /// FAST mode and the window trial.
     Greedy,
-    /// Balanced mode: one-step lazy evaluation, stride capped at 8.
-    Lazy,
+    /// Balanced (cost constant 18) and extreme (14): one-step lazy
+    /// evaluation, stride capped at 8.
+    Lazy(i64),
 }
 
 /// `compress_block`: tokens for `data[start..start + len]` in `out`, or
@@ -408,8 +409,14 @@ pub(crate) fn compress_block(
             }
         }
 
-        if parse == Parse::Lazy && found.0 >= min_match && found.0 < 8 && pos + 1 + min_match < end
-        {
+        let lazy_cost = match parse {
+            Parse::Lazy(cost) => Some(cost),
+            Parse::Greedy => None,
+        };
+        if let (Some(cost), true) = (
+            lazy_cost,
+            found.0 >= min_match && found.0 < 8 && pos + 1 + min_match < end,
+        ) {
             m.insert(data, pos, end);
             inserted = true;
             let (mut nlen, mut noff) = m.chain_match(data, pos + 1, end);
@@ -427,7 +434,7 @@ pub(crate) fn compress_block(
                 // Shift by one when the next match costs fewer bits per byte.
                 // As in C, a rep found at pos + 1 prices the candidate as a
                 // rep even when a longer chain match was chosen.
-                let bits = |rep: bool, off: usize| if rep { 2 } else { 18 + ilog2(off) };
+                let bits = |rep: bool, off: usize| if rep { 2 } else { cost + ilog2(off) };
                 let lhs = (6 + bits(next_rep.is_some(), noff)) * found.0 as i64;
                 let rhs = bits(found.2.is_some(), found.1) * (nlen as i64 + 1);
                 if lhs < rhs {
@@ -475,7 +482,7 @@ pub(crate) fn compress_block(
             m.insert(data, pos, end);
             // lz4-style acceleration over unmatchable input.
             let mut step = 1 + (failures.wrapping_mul(m.cfg.accel) >> 6);
-            if parse == Parse::Lazy {
+            if lazy_cost.is_some() {
                 step = step.min(8);
             }
             let next = (pos as u32).wrapping_add(step);

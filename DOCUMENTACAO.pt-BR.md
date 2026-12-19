@@ -73,16 +73,16 @@ para um buffer interno que guarda o bloco incompleto. Execute
 decodificadores Rust e C com quadros válidos e alterados.
 
 O codificador em `rust/encoder` (desenvolvimento da 3.0.0) implementa os
-modos FAST e balanced com `compress(src, dst, &Options)`; `compress_bound`
+modos FAST, balanced e extreme com `compress(src, dst, &Options)`; `compress_bound`
 informa um tamanho suficiente para `dst`, como `vv_compress_bound`. Seus
 quadros são idênticos aos de `vv_compress` em todos os tamanhos de janela e
 com as opções de checksum, `depth`, `accel`, `no_rep`, `format_v2`,
-`compat_v246_5` e filtros BCJ, e seus erros têm os mesmos códigos C. O modo
-extreme devolve `Error::Unsupported` até que seu parser ótimo seja portado.
-Ele aloca uma tabela hash de 1 MiB, cadeias de até `4 << window_log` bytes,
-um buffer de tokens de cerca de um bloco, cerca de 6 MiB de memória de
-entropia por bloco de 1 MiB no modo balanced e, com filtro BCJ, uma cópia da
-entrada. `vaptvupt_encoder::entropy` expõe os codificadores de literais e de
+`compat_v246_5` e filtros BCJ, e seus erros têm os mesmos códigos C. Ele
+aloca uma tabela hash de 1 MiB, cadeias de até `4 << window_log` bytes, um
+buffer de tokens de cerca de um bloco, cerca de 6 MiB de memória de entropia
+por bloco de 1 MiB nos modos balanced e extreme, cerca de 24 MiB de estado do
+parser ótimo por bloco de 1 MiB no modo extreme e, com filtro BCJ, uma cópia
+da entrada. `vaptvupt_encoder::entropy` expõe os codificadores de literais e de
 sequências, e `make rust-entropy-parity` os compara com os codificadores C. Execute
 `make rust-encoder-test` e `make rust-encoder-parity` para comparar os dois
 codificadores.

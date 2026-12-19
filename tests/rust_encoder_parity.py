@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Compare the Rust FAST and balanced encoders with vv_compress byte for byte.
+"""Compare the Rust encoder with vv_compress byte for byte in every mode.
 
 Seeded inputs (the corpus of tests/rust_decoder_parity.py plus block, page
 and hash-boundary sizes and executable headers) are compressed with every
@@ -34,6 +34,10 @@ CONFIGS = [
     # the v2.46.5 compat flag and the parser options.
     "m=1", "m=1,c=0", "m=1,w=10", "m=1,w=17", "m=1,w=24", "m=1,v=1", "m=1,k=1",
     "m=1,v=1,k=1,w=20", "m=1,d=4,a=8", "m=1,r=1", "m=1,f=auto", "m=1,d=64,v=1",
+    # Extreme: the optimal parser, its window scaling and the lazy parser
+    # of format v2.
+    "m=2", "m=2,c=0", "m=2,w=10", "m=2,w=17", "m=2,v=1", "m=2,k=1", "m=2,d=16",
+    "m=2,r=1", "m=2,f=auto",
 ]
 
 
@@ -107,7 +111,9 @@ def main():
             path = tmp / f"{name}.bin"
             path.write_bytes(data)
             bound = len(data) + len(data) // 255 + 256 + 28
-            base += [(spec, bound, path) for spec in CONFIGS]
+            # Extreme is slow; large inputs get only its default options.
+            base += [(spec, bound, path) for spec in CONFIGS
+                     if not (spec.startswith("m=2,") and len(data) > 1_500_000)]
         first = run(oracle, base)
         cases = list(base)
         for (spec, _, path), line in zip(base, first):

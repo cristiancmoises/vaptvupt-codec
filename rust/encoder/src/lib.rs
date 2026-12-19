@@ -9,16 +9,18 @@
 //! FAST mode emits plain-token COMPRESSED blocks with RAW fallback.
 //! Balanced mode adds the lazy parser, the adaptive window and format v2
 //! decisions, and a per-block race between SEQ/SEQ_V2 entropy blocks,
-//! legacy literal-only blocks, plain tokens and RAW. Both modes support
-//! every window size, the XXH64 footer, the chain-depth, acceleration and
-//! rep-match options, and the x86 and ARM64 BCJ filters including automatic
-//! detection. Extreme mode returns [`Error::Unsupported`] until its optimal
-//! parser is ported.
+//! legacy literal-only blocks, plain tokens and RAW. Extreme mode replaces
+//! the parser with a whole-block optimal parse (the lazy parser on format v2
+//! input) and widens the window to cover inputs above 1 MiB. Every mode
+//! supports every window size, the XXH64 footer, the chain-depth,
+//! acceleration and rep-match options, and the x86 and ARM64 BCJ filters
+//! including automatic detection.
 //!
 //! The encoder allocates a 1 MiB hash table, chains of up to
 //! `4 << window_log` bytes (up to three in balanced mode on binary input),
 //! a token buffer of about one block, about 6 MiB of entropy scratch per
-//! 1 MiB block in balanced mode and, with a BCJ filter, a copy of the
+//! 1 MiB block in balanced and extreme modes, about 24 MiB of parser state
+//! per 1 MiB block in extreme mode and, with a BCJ filter, a copy of the
 //! input. Allocation failure returns
 //! [`Error::OutOfMemory`]. Buffers that held input-derived bytes are
 //! cleared before they are freed, on a best-effort basis.
@@ -38,6 +40,7 @@ extern crate alloc;
 
 pub mod entropy;
 mod lz;
+mod optimal;
 
 use alloc::vec::Vec;
 use vaptvupt_decoder::{bcj, FOOTER_MAGIC, MAGIC, MAX_BLOCK_SIZE};
@@ -57,9 +60,6 @@ pub enum Error {
     Overflow,
     /// A working buffer could not be allocated (`VV_ERR_NOMEM`).
     OutOfMemory,
-    /// The mode is not ported to Rust yet. It has no C equivalent and is
-    /// reported as `VV_ERR_PARAM`.
-    Unsupported,
 }
 
 impl Error {
@@ -68,7 +68,7 @@ impl Error {
         match self {
             Error::OutOfMemory => -3,
             Error::Overflow => -4,
-            Error::Param | Error::Unsupported => -6,
+            Error::Param => -6,
         }
     }
 }
@@ -205,9 +205,6 @@ pub fn compress(src: &[u8], dst: &mut [u8], options: &Options) -> Result<usize, 
     if src.len() > MAX_INPUT {
         return Err(Error::Overflow);
     }
-    if options.mode == Mode::Extreme {
-        return Err(Error::Unsupported);
-    }
     // An explicit filter is recorded even for empty input, as in C.
     let filter = match options.filter {
         Filter::Auto if !src.is_empty() => detect_filter(src),
@@ -236,6 +233,8 @@ pub fn compress(src: &[u8], dst: &mut [u8], options: &Options) -> Result<usize, 
 struct Plan {
     window_log: u8,
     parse: lz::Parse,
+    /// Extreme mode's optimal parser, used outside format v2.
+    optimal: bool,
     min_match: usize,
     v2: bool,
     hash4: bool,
@@ -274,6 +273,7 @@ fn plan(src: &[u8], options: &Options) -> Result<Plan, Error> {
         return Ok(Plan {
             window_log,
             parse: lz::Parse::Greedy,
+            optimal: false,
             min_match: 4,
             v2: false,
             hash4: false,
@@ -293,9 +293,20 @@ fn plan(src: &[u8], options: &Options) -> Result<Plan, Error> {
     if explicit == 0 && !v2 && window_log == 16 && src.len() >= 3 << 20 {
         window_log = 18;
     }
+    let extreme = options.mode == Mode::Extreme;
+    if explicit == 0 && extreme && !v2 && src.len() > 1 << 20 {
+        // The optimal parser uses a window that covers the input, up to
+        // the 24-bit offset limit.
+        let mut want = 20;
+        while (1usize << want) < src.len() && want < 24 {
+            want += 1;
+        }
+        window_log = window_log.max(want);
+    }
     Ok(Plan {
         window_log,
-        parse: lz::Parse::Lazy,
+        parse: lz::Parse::Lazy(if extreme { 14 } else { 18 }),
+        optimal: extreme && !v2,
         min_match: if v2 { 3 } else { 4 },
         v2,
         hash4,
@@ -325,6 +336,7 @@ fn compress_frame(
     let plan = plan(src, options)?;
     let depth = match options.depth {
         0 if fast => 4,
+        0 if options.mode == Mode::Extreme => 256,
         0 => 24,
         d => d.min(4096),
     };
@@ -390,9 +402,13 @@ fn compress_frame(
             &mut dst[op..],
         );
         match emitted {
-            Some(n) => op += n,
-            None => {
+            Ok(Some(n)) => op += n,
+            Ok(None) => {
                 result = Err(Error::Overflow);
+                break;
+            }
+            Err(err) => {
+                result = Err(err);
                 break;
             }
         }
@@ -478,8 +494,9 @@ fn extract_literals(mut t: &[u8], offset_bytes: usize) -> Option<(Vec<u8>, Vec<u
 }
 
 /// `emit_block`. FAST: a COMPRESSED block, or RAW when tokens do not save
-/// space. Balanced: the smallest of a SEQ block, a literal-only entropy
-/// block, a COMPRESSED block and RAW. `None` when `dst` is too small.
+/// space. Balanced and extreme: the smallest of a SEQ block, a literal-only
+/// entropy block, a COMPRESSED block and RAW. `None` when `dst` is too
+/// small.
 fn emit_block(
     src: &[u8],
     block: Block,
@@ -488,19 +505,31 @@ fn emit_block(
     matcher: &mut lz::Matcher,
     scratch: &mut Scratch,
     dst: &mut [u8],
+) -> Result<Option<usize>, Error> {
+    let Block { start, len, .. } = block;
+    let tokens = &mut scratch.tokens;
+    let csz = if plan.optimal {
+        optimal::compress_block(src, start, len, tokens, matcher, plan.min_match)?
+    } else {
+        lz::compress_block(src, start, len, tokens, matcher, plan.parse, plan.min_match)
+    }
+    .unwrap_or(0);
+    Ok(race(src, block, plan, options, csz, scratch, dst))
+}
+
+/// The block choice of `emit_block` once the parser has produced `csz`
+/// token bytes (0 for RAW).
+fn race(
+    src: &[u8],
+    block: Block,
+    plan: &Plan,
+    options: &Options,
+    csz: usize,
+    scratch: &mut Scratch,
+    dst: &mut [u8],
 ) -> Option<usize> {
     let Block { start, len, .. } = block;
     let raw = &src[start..start + len];
-    let csz = lz::compress_block(
-        src,
-        start,
-        len,
-        &mut scratch.tokens,
-        matcher,
-        plan.parse,
-        plan.min_match,
-    )
-    .unwrap_or(0);
     let tokens = &scratch.tokens[..csz];
     let size3 = |n: usize| (n as u32).to_le_bytes();
     if options.mode == Mode::Fast {
@@ -663,7 +692,12 @@ mod tests {
             };
         }
         let balanced = Options::default();
+        let extreme = Options {
+            mode: Mode::Extreme,
+            ..balanced
+        };
         for input in [&text[..], &text[..5000], &binary[..], b"abc"] {
+            roundtrip(input, &extreme);
             roundtrip(input, &balanced);
             roundtrip(
                 input,
@@ -720,9 +754,10 @@ mod tests {
         assert_eq!(compress(b"x", &mut dst, &bad), Err(Error::Param));
         let extreme = Options {
             mode: Mode::Extreme,
+            window_log: 25,
             ..Options::default()
         };
-        assert_eq!(compress(b"x", &mut dst, &extreme), Err(Error::Unsupported));
+        assert_eq!(compress(b"x", &mut dst, &extreme), Err(Error::Param));
         assert_eq!(
             compress(b"x", &mut dst[..43], &fast()),
             Err(Error::Overflow)

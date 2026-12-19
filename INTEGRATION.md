@@ -89,16 +89,16 @@ an internal buffer that keeps any incomplete block. `make rust-decoder-test` run
 unit tests; `make rust-decoder-parity` compares both Rust decoders with the
 C decoders on valid and mutated frames from the current CLI.
 
-The Rust encoder in `rust/encoder` (3.0.0 development) implements FAST and
-balanced modes with `compress(src, dst, &Options)`; `compress_bound` gives a
+The Rust encoder in `rust/encoder` (3.0.0 development) implements the FAST,
+balanced and extreme modes with `compress(src, dst, &Options)`; `compress_bound` gives a
 sufficient `dst` size, as `vv_compress_bound` does. Its frames are identical
 to `vv_compress` output for every window size and for the checksum, `depth`,
 `accel`, `no_rep`, `format_v2`, `compat_v246_5` and BCJ filter options, and
-its errors carry the same C codes. Extreme mode returns `Error::Unsupported`
-until its optimal parser is ported. It allocates a 1 MiB hash table, match
+its errors carry the same C codes. It allocates a 1 MiB hash table, match
 chains of up to `4 << window_log` bytes, a token buffer of about one block,
-about 6 MiB of entropy scratch per 1 MiB block in balanced mode and, with a
-BCJ filter, a copy of the input. `vaptvupt_encoder::entropy` exposes the
+about 6 MiB of entropy scratch per 1 MiB block in balanced and extreme
+modes, about 24 MiB of optimal-parser state per 1 MiB block in extreme mode
+and, with a BCJ filter, a copy of the input. `vaptvupt_encoder::entropy` exposes the
 literal and sequence coders, and `make rust-entropy-parity` compares them
 with the C coders. `make rust-encoder-test` runs its unit
 tests and `make rust-encoder-parity` compares it with the C encoder.

@@ -193,7 +193,7 @@ rust-encoder-test: rust-decoder-test
 	$(RUSTC) --edition=2021 -D warnings -C opt-level=3 --test rust/encoder/src/lib.rs $(RUST_ENCODER_EXTERNS) -o "$(RUST_BUILD)/test_encoder_opt"
 	"$(RUST_BUILD)/test_encoder_opt"
 
-# Compare the Rust FAST encoder with vv_compress byte for byte.
+# Compare the Rust encoder with vv_compress byte for byte in every mode.
 rust-encoder-parity:
 	CC="$(CC)" RUSTC="$(RUSTC)" SIMD="$(SIMD)" python3 tests/rust_encoder_parity.py
 

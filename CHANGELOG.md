@@ -72,12 +72,19 @@ Fixed in the C encoder:
   128 KiB window trial that picks the 1 MiB window and binary handling,
   the 256 KiB window for inputs of 3 MiB or more, and the per-block race
   between SEQ/SEQ_V2, literal-only, plain-token and RAW blocks.
-  `Options` gains `format_v2` and `compat_v246_5`; only extreme mode
-  still returns `Error::Unsupported`. `make rust-encoder-parity` adds 12
+  `Options` gains `format_v2` and `compat_v246_5`. `make rust-encoder-parity` adds 12
   balanced option sets and inputs that select each window rule and the
   literal-only fallback. On the test host balanced Rust encoding ran at
   34-55% of the C encoder's speed on text, source and noise and on par on
   x86 code.
+- Complete the Rust encoder with extreme mode, byte-identical to
+  `vv_compress`: the whole-block optimal parser with its literal-price
+  pre-pass, rep-first candidate collection and long-match shortcut, the
+  lazy parser for format v2 input, and the window that grows to cover
+  inputs above 1 MiB. `Error::Unsupported` is removed. `make
+  rust-encoder-parity` adds 9 extreme option sets and now compares 5224
+  cases across all three modes. On the test host extreme Rust encoding ran
+  at about 80% of the C encoder's speed.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

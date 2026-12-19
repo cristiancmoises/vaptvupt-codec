@@ -49,7 +49,7 @@ jobs:
         run: make SIMD=0 rust-token-parity BASELINE_CODEC="$GITHUB_WORKSPACE/baseline/vaptvupt"
       - name: Compare the Rust and C frame decoders
         run: make SIMD=0 rust-decoder-parity
-      - name: Compare the Rust and C FAST encoders
+      - name: Compare the Rust and C encoders
         run: make SIMD=0 rust-encoder-parity
       - name: Compare the Rust and C entropy coders
         run: make SIMD=0 rust-entropy-parity
