@@ -49,7 +49,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         let fields: Vec<&str> = line.split_whitespace().collect();
-        let [spec, capacity, path] = fields[..] else {
+        let (&[spec, capacity, path] | &[spec, capacity, path, _]) = &fields[..] else {
             return ExitCode::from(2);
         };
         let (Some(options), Ok(capacity)) = (parse(spec), capacity.parse::<usize>()) else {

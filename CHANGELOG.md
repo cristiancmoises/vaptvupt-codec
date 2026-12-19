@@ -45,6 +45,16 @@ remain the supported interface until the port is complete.
   both encoders on the decoder corpus plus block-, page- and hash-boundary
   sizes and executable headers, in 21 option sets, at bound, exact,
   one-byte-short and minimum output capacities.
+- Port the encoders of the balanced and extreme entropy stage to Rust
+  (`vaptvupt_encoder::entropy`): single and 4-way tANS literals, single and
+  4-stream Huffman with the 15-bit depth limit, and SEQ/SEQ_V2 sequence
+  coding with its literal-format race, rep-offset codes and size
+  estimates. `make rust-entropy-parity` compares each coder with its C
+  counterpart on seeded literal strings (including a Fibonacci
+  distribution that forces depth limiting), on token streams from C FAST
+  frames and on hand-built edge cases, at generous, exact and one-byte-short
+  capacities. The balanced parser and block race that use these coders
+  follow.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

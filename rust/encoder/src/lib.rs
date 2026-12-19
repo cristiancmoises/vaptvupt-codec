@@ -32,6 +32,7 @@
 
 extern crate alloc;
 
+pub mod entropy;
 mod fast;
 
 use alloc::vec::Vec;

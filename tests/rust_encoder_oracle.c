@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0
  *
- * Read cases "OPTIONS CAPACITY FILE" from stdin, compress FILE with
+ * Read cases "OPTIONS CAPACITY FILE [OUT]" from stdin, compress FILE with
  * vv_compress into a buffer of CAPACITY bytes and print one line per case:
- * "OK <length> <xxh64 of the frame>" or "ERR <code>".
- * tests/rust_encoder_check.rs prints the same format for the Rust encoder.
+ * "OK <length> <xxh64 of the frame>" or "ERR <code>", and write the frame
+ * to OUT when given. tests/rust_encoder_check.rs prints the same format for the Rust encoder.
  *
  * OPTIONS is a comma-separated list of m=MODE (0 fast, 1 balanced,
  * 2 extreme), w=WINDOW_LOG, c=CHECKSUM, f=FILTER (n, x, a or auto),
@@ -62,17 +62,21 @@ static int parse(char *spec, vv_options_t *o) {
 }
 
 int main(void) {
-    char line[8192], spec[256], path[4096];
+    char line[8192], spec[256], path[4096], out[4096];
     size_t capacity;
     while (fgets(line, sizeof line, stdin)) {
         vv_options_t o;
-        if (sscanf(line, "%255s %zu %4095s", spec, &capacity, path) != 3 || parse(spec, &o))
-            return 2;
+        int fields = sscanf(line, "%255s %zu %4095s %4095s", spec, &capacity, path, out);
+        if (fields < 3 || parse(spec, &o)) return 2;
         size_t len = 0;
         uint8_t *src = read_file(path, &len);
         uint8_t *dst = malloc(capacity ? capacity : 1);
         if (!src || !dst) { fprintf(stderr, "cannot read %s\n", path); return 2; }
         int64_t got = vv_compress(src, len, dst, capacity, &o);
+        if (got >= 0 && fields == 4) {
+            FILE *f = fopen(out, "wb");
+            if (!f || fwrite(dst, 1, (size_t)got, f) != (size_t)got || fclose(f)) return 2;
+        }
         if (got >= 0)
             printf("OK %" PRId64 " %016" PRIx64 "\n", got, vv_xxh64(dst, (size_t)got, 0));
         else

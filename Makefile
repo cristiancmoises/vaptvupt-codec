@@ -158,7 +158,7 @@ $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN): $(CORE_HEADERS)
 
 all: $(TARGET)
 
-.PHONY: rust-checksum-test rust-tokens-test rust-token-parity bench-rust-checksum rust-decoder-test rust-decoder-parity rust-encoder-test rust-encoder-parity
+.PHONY: rust-checksum-test rust-tokens-test rust-token-parity bench-rust-checksum rust-decoder-test rust-decoder-parity rust-encoder-test rust-encoder-parity rust-entropy-parity
 rust-tokens-test:
 	@mkdir -p "$(RUST_BUILD)"
 	$(RUSTC) --edition=2021 -D warnings --test rust/plain-tokens/src/lib.rs -o "$(RUST_BUILD)/test_tokens"
@@ -196,6 +196,10 @@ rust-encoder-test: rust-decoder-test
 # Compare the Rust FAST encoder with vv_compress byte for byte.
 rust-encoder-parity:
 	CC="$(CC)" RUSTC="$(RUSTC)" SIMD="$(SIMD)" python3 tests/rust_encoder_parity.py
+
+# Compare the Rust entropy coders with the C coders byte for byte.
+rust-entropy-parity:
+	CC="$(CC)" RUSTC="$(RUSTC)" SIMD="$(SIMD)" python3 tests/rust_entropy_parity.py
 
 # Compare the Rust frame decoder with vv_decompress_flags on frames from ./$(TARGET).
 rust-decoder-parity: $(TARGET)
