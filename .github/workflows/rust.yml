@@ -43,9 +43,11 @@ jobs:
           make -C baseline -j2 SIMD=0
           CFLAGS="-Wall -Wextra -Werror -Wno-error=stringop-overflow -Wno-unused-parameter
           -O3 -flto -std=c11 -Iinclude -D_POSIX_C_SOURCE=199309L"
-      - name: Check Rust checksum, token and frame decoding
-        run: make rust-checksum-test rust-tokens-test rust-decoder-test
+      - name: Check Rust checksum, token and frame coding
+        run: make rust-checksum-test rust-tokens-test rust-decoder-test rust-encoder-test
       - name: Compare old and new frames and decoders
         run: make SIMD=0 rust-token-parity BASELINE_CODEC="$GITHUB_WORKSPACE/baseline/vaptvupt"
       - name: Compare the Rust and C frame decoders
         run: make SIMD=0 rust-decoder-parity
+      - name: Compare the Rust and C FAST encoders
+        run: make SIMD=0 rust-encoder-parity

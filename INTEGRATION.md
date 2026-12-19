@@ -89,6 +89,17 @@ an internal buffer that keeps any incomplete block. `make rust-decoder-test` run
 unit tests; `make rust-decoder-parity` compares both Rust decoders with the
 C decoders on valid and mutated frames from the current CLI.
 
+The Rust encoder in `rust/encoder` (3.0.0 development) implements FAST mode
+with `compress(src, dst, &Options)`; `compress_bound` gives a sufficient
+`dst` size, as `vv_compress_bound` does. Its frames are identical to
+`vv_compress` output for every window size and for the checksum, `depth`,
+`accel`, `no_rep` and BCJ filter options, and its errors carry the same C
+codes. Balanced and extreme modes return `Error::Unsupported` until their
+entropy stages are ported. It allocates a 1 MiB hash table, a match chain of
+up to `4 << window_log` bytes, a token buffer of about one block and, with a
+BCJ filter, a copy of the input. `make rust-encoder-test` runs its unit
+tests and `make rust-encoder-parity` compares it with the C encoder.
+
 The Rust compatibility workflow runs these checks and `make rust-checksum-test`
 with Rust 1.80.0 and stable. It builds the 2.65.13 reference CLI from commit
 `455ab7b63e668348d184e8a96e2b0c2c734b0562`. To reproduce the comparison,

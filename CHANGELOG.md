@@ -34,6 +34,17 @@ remain the supported interface until the port is complete.
   rejects a different output buffer with the new `Error::Param`
   (`VV_ERR_PARAM`). The shared header, block and footer checks now serve
   both the one-shot and the streaming decoder.
+- Add a Rust encoder (`rust/encoder`) whose FAST mode reproduces
+  `vv_compress` byte for byte: the depth-4 hash chain, rep-match probe,
+  greedy parse with skip acceleration and early RAW fallback, every window
+  size, the checksum, depth, acceleration and `no_rep` options, and the
+  x86 and ARM64 BCJ filters with automatic ELF, PE and Mach-O detection.
+  Balanced and extreme modes return `Error::Unsupported` for now. The
+  crate forbids `unsafe`; on the test host it compressed text and source at
+  about 80% of the C encoder's speed. `make rust-encoder-parity` compares
+  both encoders on the decoder corpus plus block-, page- and hash-boundary
+  sizes and executable headers, in 21 option sets, at bound, exact,
+  one-byte-short and minimum output capacities.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

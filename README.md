@@ -36,8 +36,10 @@ and [compute the XXH64 frame checksum](rust/xxh64) without allocating
 memory. For streaming input, call `Xxh64::new(0)`, `update` for each chunk,
 and `digest` to read the checksum. The development tree adds a
 [Rust frame decoder](rust/decoder) that reads current output of every mode,
-in one call or from streamed chunks, the first stage of the Rust port planned for 3.0.0. Run
-`make rust-checksum-test rust-tokens-test rust-decoder-test rust-decoder-parity`
+in one call or from streamed chunks, and a [Rust encoder](rust/encoder) whose
+FAST output is identical to the C encoder's. Both are stages of the Rust port
+planned for 3.0.0. Run `make rust-checksum-test rust-tokens-test
+rust-decoder-test rust-decoder-parity rust-encoder-test rust-encoder-parity`
 to check the Rust components and `make test` for the C codec and reference tools.
 
 The December 13 optimized Clang run passed all 40 checks in the three C

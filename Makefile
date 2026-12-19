@@ -158,7 +158,7 @@ $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN): $(CORE_HEADERS)
 
 all: $(TARGET)
 
-.PHONY: rust-checksum-test rust-tokens-test rust-token-parity bench-rust-checksum rust-decoder-test rust-decoder-parity
+.PHONY: rust-checksum-test rust-tokens-test rust-token-parity bench-rust-checksum rust-decoder-test rust-decoder-parity rust-encoder-test rust-encoder-parity
 rust-tokens-test:
 	@mkdir -p "$(RUST_BUILD)"
 	$(RUSTC) --edition=2021 -D warnings --test rust/plain-tokens/src/lib.rs -o "$(RUST_BUILD)/test_tokens"
@@ -183,6 +183,19 @@ rust-decoder-test:
 	"$(RUST_BUILD)/test_decoder"
 	$(RUSTC) --edition=2021 -D warnings -C opt-level=3 --test rust/decoder/src/lib.rs --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" -o "$(RUST_BUILD)/test_decoder_opt"
 	"$(RUST_BUILD)/test_decoder_opt"
+
+RUST_ENCODER_EXTERNS = --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" --extern "vaptvupt_decoder=$(RUST_BUILD)/libvaptvupt_decoder.rlib" -L "$(RUST_BUILD)"
+
+rust-encoder-test: rust-decoder-test
+	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_decoder --crate-type rlib rust/decoder/src/lib.rs --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" -o "$(RUST_BUILD)/libvaptvupt_decoder.rlib"
+	$(RUSTC) --edition=2021 -D warnings --test rust/encoder/src/lib.rs $(RUST_ENCODER_EXTERNS) -o "$(RUST_BUILD)/test_encoder"
+	"$(RUST_BUILD)/test_encoder"
+	$(RUSTC) --edition=2021 -D warnings -C opt-level=3 --test rust/encoder/src/lib.rs $(RUST_ENCODER_EXTERNS) -o "$(RUST_BUILD)/test_encoder_opt"
+	"$(RUST_BUILD)/test_encoder_opt"
+
+# Compare the Rust FAST encoder with vv_compress byte for byte.
+rust-encoder-parity:
+	CC="$(CC)" RUSTC="$(RUSTC)" SIMD="$(SIMD)" python3 tests/rust_encoder_parity.py
 
 # Compare the Rust frame decoder with vv_decompress_flags on frames from ./$(TARGET).
 rust-decoder-parity: $(TARGET)

@@ -72,6 +72,18 @@ para um buffer interno que guarda o bloco incompleto. Execute
 `make rust-decoder-test` e `make rust-decoder-parity` para comparar os
 decodificadores Rust e C com quadros válidos e alterados.
 
+O codificador em `rust/encoder` (desenvolvimento da 3.0.0) implementa o modo
+FAST com `compress(src, dst, &Options)`; `compress_bound` informa um tamanho
+suficiente para `dst`, como `vv_compress_bound`. Seus quadros são idênticos
+aos de `vv_compress` em todos os tamanhos de janela e com as opções de
+checksum, `depth`, `accel`, `no_rep` e filtros BCJ, e seus erros têm os
+mesmos códigos C. Os modos balanced e extreme devolvem `Error::Unsupported`
+até que seus estágios de entropia sejam portados. Ele aloca uma tabela hash de
+1 MiB, uma cadeia de até `4 << window_log` bytes, um buffer de tokens de cerca
+de um bloco e, com filtro BCJ, uma cópia da entrada. Execute
+`make rust-encoder-test` e `make rust-encoder-parity` para comparar os dois
+codificadores.
+
 O fluxo de compatibilidade Rust executa essas verificações e
 `make rust-checksum-test` com Rust 1.80.0 e estável. A CLI de referência
 2.65.13 vem do commit `455ab7b63e668348d184e8a96e2b0c2c734b0562`.
