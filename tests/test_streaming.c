@@ -616,6 +616,44 @@ int main(void) {
     }
 
     {
+        /* Odd chunk sizes compact the stream window at positions that are
+         * not window multiples; format v2 also rebases the hash3 chain. */
+        static const size_t chunks[] = {100000, 300001};
+        for (int v2 = 0; v2 <= 1; v2++) {
+            for (int c = 0; c < 2; c++) {
+                char name[96];
+                snprintf(name, sizeof name, "cstream: %zu-byte chunks, format v%d, window 16",
+                         chunks[c], v2 + 1);
+                TEST(name);
+                size_t N = 3 * 1024 * 1024;
+                uint8_t *buf = (uint8_t *)malloc(N); gen_compressible(buf, N, 77);
+                size_t cap = vv_compress_bound(N) + 4096, total = 0;
+                uint8_t *comp = (uint8_t *)malloc(cap);
+                vv_options_t opts; vv_default_options(&opts);
+                opts.window_log = 16;
+                opts.format_v2 = v2;
+                vv_cstream_t *cs = vv_cstream_create(&opts);
+                int ok = cs != NULL;
+                for (size_t pos = 0; ok && pos < N; pos += chunks[c]) {
+                    size_t len = N - pos < chunks[c] ? N - pos : chunks[c], w = 0;
+                    ok = vv_cstream_compress_chunk(cs, buf + pos, len, comp + total,
+                                                   cap - total, &w, pos + len >= N) == VV_OK;
+                    total += w;
+                }
+                if (ok) {
+                    uint8_t *dec = (uint8_t *)malloc(N + 32);
+                    ok = vv_decompress(comp, total, dec, N + 32) == (int64_t)N &&
+                         memcmp(dec, buf, N) == 0;
+                    free(dec);
+                }
+                vv_cstream_destroy(cs);
+                free(buf); free(comp);
+                if (ok) PASS(); else FAIL("odd-chunk stream roundtrip");
+            }
+        }
+    }
+
+    {
         TEST("vv_compress_mt: small input uses single frame");
         size_t N = 1000;
         uint8_t *buf = (uint8_t *)malloc(N); gen_compressible(buf, N, 5);

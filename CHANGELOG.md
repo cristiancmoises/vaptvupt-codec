@@ -19,6 +19,15 @@ Fixed in the C encoder:
   Output is unchanged wherever it was decodable; the ratio gate reports
   every fixture within ±0 bytes. `test_large_boundary` reproduces both
   failing cases.
+- Streaming compression with chunks that are not multiples of the window
+  compacted its history by an arbitrary amount. Chain slots are indexed by
+  position modulo the window, so after compaction links sat in the wrong
+  slots, and format v2 streams also kept stale hash3 positions. Output
+  always decoded, but match finding degraded slightly. Compaction now drops
+  whole windows and rebases the hash3 tables too; on a 6 MB text stream
+  with 100000-byte chunks this saves 0.06% in balanced mode. Streams fed
+  in 1 MiB chunks (or any multiple of the window) are unchanged.
+  `test_streaming` covers odd chunk sizes in format v1 and v2.
 
 - Add a Rust frame decoder (`rust/decoder`) for RAW, RLE and COMPRESSED
   blocks, multi-frame input, 2- and 3-byte offsets, the XXH64 footer,

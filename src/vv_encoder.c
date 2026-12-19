@@ -2826,9 +2826,13 @@ int vv_cstream_compress_chunk(vv_cstream_t *ctx,
         size_t window = (size_t)1u << ctx->wlog;
         size_t needed = ctx->src_len + chunk_len;
         if (needed > ctx->src_cap) {
-            /* Compact: drop everything older than (window) bytes before end */
-            size_t keep = ctx->src_len > window ? window : ctx->src_len;
-            size_t drop = ctx->src_len - keep;
+            /* Compact: drop whole windows of history, keeping at least
+             * (window) bytes before end. Chain slots are indexed by
+             * position modulo the window, so only a drop that is a
+             * multiple of the window keeps every link in its slot. */
+            size_t drop = ctx->src_len > window
+                ? (ctx->src_len - window) / window * window : 0;
+            size_t keep = ctx->src_len - drop;
             if (drop > 0) {
                 memmove(ctx->src_buf, ctx->src_buf + drop, keep);
                 ctx->src_len = keep;
@@ -2845,6 +2849,11 @@ int vv_cstream_compress_chunk(vv_cstream_t *ctx,
                         ctx->m.table[i] -= (int32_t)drop;
                     else ctx->m.table[i] = -1;
                 }
+                for (uint32_t i = 0; ctx->m.table3 && i < VV_HC3_SIZE; i++) {
+                    if (ctx->m.table3[i] >= (int32_t)drop)
+                        ctx->m.table3[i] -= (int32_t)drop;
+                    else ctx->m.table3[i] = -1;
+                }
                 for (uint32_t i = 0; ctx->m.table4 && i < VV_HC4_SIZE; i++) {
                     if (ctx->m.table4[i] >= (int32_t)drop)
                         ctx->m.table4[i] -= (int32_t)drop;
@@ -2860,6 +2869,11 @@ int vv_cstream_compress_chunk(vv_cstream_t *ctx,
                     if (ctx->m.chain[i] >= (int32_t)drop)
                         ctx->m.chain[i] -= (int32_t)drop;
                     else ctx->m.chain[i] = -1;
+                    if (ctx->m.hash3_chain) {
+                        if (ctx->m.hash3_chain[i] >= (int32_t)drop)
+                            ctx->m.hash3_chain[i] -= (int32_t)drop;
+                        else ctx->m.hash3_chain[i] = -1;
+                    }
                     if (ctx->m.hash4_chain) {
                         if (ctx->m.hash4_chain[i] >= (int32_t)drop)
                             ctx->m.hash4_chain[i] -= (int32_t)drop;
