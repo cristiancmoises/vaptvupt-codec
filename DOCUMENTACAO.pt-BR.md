@@ -57,9 +57,10 @@ decodifica quadros inteiros num buffer do chamador com `decompress` ou
 `decompress_with`, seguindo as regras de `vv_decompress_flags` para
 cabeçalho, blocos, offsets, checksum e BCJ. Ele decodifica blocos RAW, RLE
 e COMPRESSED e os blocos ENTROPY SEQ ('S') e SEQ_V2 ('T') de todos os modos
-atuais. Para as tags antigas 'H', 'A', 'I' e 'C', que os codificadores atuais
-não emitem, devolve `Error::Unsupported(tag)`. As tabelas usam até cerca de
-66 KiB de pilha. Execute
+atuais, além das tags antigas 'H', 'A', 'I' e 'C', que os codificadores atuais
+não emitem mais. Só os blocos antigos alocam memória (até cerca de 4 MiB num
+bloco 'C'); falha de alocação devolve `Error::OutOfMemory`. Os demais blocos
+usam até cerca de 66 KiB de pilha. Execute
 `make rust-decoder-test` e `make rust-decoder-parity` para comparar os dois
 decodificadores com quadros válidos e alterados.
 

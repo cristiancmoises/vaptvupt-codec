@@ -5,12 +5,12 @@
 Seeded inputs are compressed by the C CLI across modes, windows, threads and
 both BCJ filters. Valid frames must decode to the same bytes in both decoders;
 truncated, extended and bit-flipped frames must be accepted or rejected alike,
-with identical output when accepted. Frames with legacy entropy tags the Rust
-decoder does not handle yet are counted, not compared. The report lists the
-ENTROPY tags and SEQ literal formats present in the valid frames.
+with identical output when accepted. The report lists the ENTROPY tags and
+SEQ literal formats present in the valid frames.
 tests/rust_decoder_relit.c re-codes SEQ literals in each of the five formats
 with the C coders, so every format is decoded even when the encoder's size
-race never selects it.
+race never selects it, and tests/rust_decoder_legacy.c converts FAST frames'
+COMPRESSED blocks into the legacy 'H', 'A', 'I' and 'C' tags.
 
 Environment: CC, RUSTC, VV_BIN (default ./vaptvupt), SIMD (0 or 1),
 VV_PARITY_FLIPS (byte flips per frame, default 24), VV_PARITY_SEED, VV_PARITY_KEEP (directory
@@ -48,9 +48,10 @@ def build(tmp):
     oracle = tmp / "oracle"
     subprocess.run([*cc, *cflags, ROOT / "tests/rust_decoder_oracle.c",
                     *[ROOT / "src" / n for n in CORE], *objects, "-o", oracle], check=True)
-    relit = tmp / "relit"
-    subprocess.run([*cc, *cflags, ROOT / "tests/rust_decoder_relit.c",
-                    *[ROOT / "src" / n for n in CORE], *objects, "-o", relit], check=True)
+    relit, legacy = tmp / "relit", tmp / "legacy"
+    for tool, source in ((relit, "relit"), (legacy, "legacy")):
+        subprocess.run([*cc, *cflags, ROOT / f"tests/rust_decoder_{source}.c",
+                        *[ROOT / "src" / n for n in CORE], *objects, "-o", tool], check=True)
     rflags = [*rustc, "--edition=2021", "-Dwarnings", "-O", "-L", str(tmp)]
     subprocess.run([*rflags, "--crate-name", "vaptvupt_xxh64", "--crate-type=rlib",
                     ROOT / "rust/xxh64/src/lib.rs", "-o", tmp / "libvaptvupt_xxh64.rlib"], check=True)
@@ -61,7 +62,7 @@ def build(tmp):
     subprocess.run([*rflags, "--extern", f"vaptvupt_xxh64={tmp / 'libvaptvupt_xxh64.rlib'}",
                     "--extern", f"vaptvupt_decoder={tmp / 'libvaptvupt_decoder.rlib'}",
                     ROOT / "tests/rust_decoder_check.rs", "-o", check], check=True)
-    return oracle, check, relit
+    return oracle, check, relit, legacy
 
 
 def inputs(rng):
@@ -145,7 +146,7 @@ def main():
     vv = os.environ.get("VV_BIN", str(ROOT / "vaptvupt"))
     with tempfile.TemporaryDirectory(prefix="vv-rust-decoder-") as directory:
         tmp = Path(directory)
-        oracle, check, relit = build(tmp)
+        oracle, check, relit, legacy = build(tmp)
         groups = {}  # (capacity, skip) -> [(path, kind, expected length or None)]
         coverage = Counter()
         formats = Counter()
@@ -169,6 +170,15 @@ def main():
                                               capture_output=True, text=True).stdout
                         if int(done) > 0:
                             rewritten.append((path, f"lit{fmt}"))
+                            formats.update(entropy_formats(path.read_bytes()))
+                if config[1] == "fast":
+                    # Convert COMPRESSED blocks to the legacy ENTROPY tags.
+                    for tag in "HAIC":
+                        path = tmp / f"f{count}.tag{tag}"
+                        done = subprocess.run([legacy, tag, frame_path, path], check=True,
+                                              capture_output=True, text=True).stdout
+                        if int(done) > 0:
+                            rewritten.append((path, f"tag{tag}"))
                             formats.update(entropy_formats(path.read_bytes()))
                 label = f"{name} {' '.join(config)}"
                 cap = len(data) + 64
@@ -212,9 +222,6 @@ def main():
             r_lines = run(check, capacity, files, extra)
             for (path, kind, expected), c, r in zip(cases, c_lines, r_lines):
                 category = kind.split()[0]
-                if r.startswith("UNSUPPORTED"):
-                    tally[f"{category}: unsupported tag {r.split()[1]}"] += 1
-                    continue
                 if kind.startswith(("valid", "skip-checksum")):
                     if not c.startswith("OK") or int(c.split()[1]) != expected:
                         failures.append(f"C oracle failed on {kind}: {c}")

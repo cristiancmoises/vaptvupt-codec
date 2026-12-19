@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode each named file with the Rust decoder and print the line format of
-//! tests/rust_decoder_oracle.c, or "UNSUPPORTED <tag>" for an entropy block
-//! this decoder stage does not handle yet.
+//! tests/rust_decoder_oracle.c.
 //!
 //! Usage: rust_decoder_check CAPACITY [--skip-checksum] FILE...
 
 use std::process::ExitCode;
-use vaptvupt_decoder::{decompress_with, Error, Options};
+use vaptvupt_decoder::{decompress_with, Options};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,8 +26,7 @@ fn main() -> ExitCode {
         };
         match decompress_with(&src, &mut dst, options) {
             Ok(n) => println!("OK {n} {:016x}", vaptvupt_xxh64::hash(&dst[..n], 0)),
-            Err(Error::Unsupported(tag)) => println!("UNSUPPORTED {}", char::from(tag)),
-            Err(err) => println!("ERR {}", err.c_code().unwrap_or(0)),
+            Err(err) => println!("ERR {}", err.c_code()),
         }
     }
     ExitCode::SUCCESS

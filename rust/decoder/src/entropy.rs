@@ -16,11 +16,11 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Corrupt;
 
-type Result<T> = core::result::Result<T, Corrupt>;
+pub(crate) type Result<T> = core::result::Result<T, Corrupt>;
 
 const TABLE_LOG: u32 = 12;
-const TABLE_SIZE: usize = 1 << TABLE_LOG;
-const SYMBOLS: usize = 256;
+pub(crate) const TABLE_SIZE: usize = 1 << TABLE_LOG;
+pub(crate) const SYMBOLS: usize = 256;
 const SEQ_CODES: usize = 36;
 const OFFSET_CODES: usize = 27;
 
@@ -47,13 +47,13 @@ const LL_EXTRA: [u8; SEQ_CODES] = [
 
 /// LSB-first bit reader over one stream. Reads past the end return zero
 /// bits, matching the C readers' zero-filled accumulators.
-struct Bits<'a> {
+pub(crate) struct Bits<'a> {
     data: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Bits<'a> {
-    fn new(data: &'a [u8]) -> Self {
+    pub(crate) fn new(data: &'a [u8]) -> Self {
         Bits { data, pos: 0 }
     }
 
@@ -73,7 +73,7 @@ impl<'a> Bits<'a> {
         ((word >> (self.pos & 7)) & ((1u64 << n) - 1)) as u32
     }
 
-    fn read(&mut self, n: u32) -> u32 {
+    pub(crate) fn read(&mut self, n: u32) -> u32 {
         let v = self.peek(n);
         self.pos += n as usize;
         v
@@ -85,37 +85,37 @@ impl<'a> Bits<'a> {
     }
 }
 
-fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8]> {
+pub(crate) fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8]> {
     let (head, rest) = input.split_at_checked(len).ok_or(Corrupt)?;
     *input = rest;
     Ok(head)
 }
 
-fn le(bytes: &[u8]) -> usize {
+pub(crate) fn le(bytes: &[u8]) -> usize {
     bytes
         .iter()
         .rev()
         .fold(0, |acc, &b| acc << 8 | usize::from(b))
 }
 
-fn read_le(input: &mut &[u8], len: usize) -> Result<usize> {
+pub(crate) fn read_le(input: &mut &[u8], len: usize) -> Result<usize> {
     take(input, len).map(le)
 }
 
 // ─── tANS tables ───────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Default)]
-struct Entry {
-    symbol: u8,
-    nbits: u8,
-    baseline: u16,
+pub(crate) struct Entry {
+    pub(crate) symbol: u8,
+    pub(crate) nbits: u8,
+    pub(crate) baseline: u16,
 }
 
-type Norm = [u16; SYMBOLS];
-type AnsTable = [Entry; TABLE_SIZE];
+pub(crate) type Norm = [u16; SYMBOLS];
+pub(crate) type AnsTable = [Entry; TABLE_SIZE];
 
 /// `read_hdr_v2`: returns the header size, or 0 with all frequencies zero.
-fn read_norm(s: &[u8], norm: &mut Norm) -> usize {
+pub(crate) fn read_norm(s: &[u8], norm: &mut Norm) -> usize {
     *norm = [0; SYMBOLS];
     let freq = |i: usize| u16::from_le_bytes([s[i], s[i + 1]]);
     match s.first() {
@@ -163,13 +163,13 @@ fn read_norm(s: &[u8], norm: &mut Norm) -> usize {
     }
 }
 
-fn norm_sum(norm: &Norm) -> u32 {
+pub(crate) fn norm_sum(norm: &Norm) -> u32 {
     norm.iter().map(|&f| u32::from(f)).sum()
 }
 
 /// `build_dec_direct`. The caller has checked that the frequencies sum to
 /// exactly [`TABLE_SIZE`], so every slot is assigned once.
-fn build_ans(norm: &Norm, table: &mut AnsTable) {
+pub(crate) fn build_ans(norm: &Norm, table: &mut AnsTable) {
     const STEP: usize = (TABLE_SIZE >> 1) + (TABLE_SIZE >> 3) + 3;
     let mut width = [0u32; SYMBOLS];
     let mut low = [0u32; SYMBOLS];
@@ -239,7 +239,7 @@ fn initial_state(raw: &[u8]) -> Result<u32> {
 }
 
 /// `lit_fmt` 2: single-stream tANS.
-fn literals_ans(src: &[u8], out: &mut [u8]) -> Result<()> {
+pub(crate) fn literals_ans(src: &[u8], out: &mut [u8]) -> Result<()> {
     let mut table = [Entry::default(); TABLE_SIZE];
     let Some(header) = literal_table(src, out, &mut table)? else {
         return Ok(());
@@ -254,7 +254,7 @@ fn literals_ans(src: &[u8], out: &mut [u8]) -> Result<()> {
 }
 
 /// `lit_fmt` 1: four interleaved tANS states sharing one table.
-fn literals_ans4(src: &[u8], out: &mut [u8]) -> Result<()> {
+pub(crate) fn literals_ans4(src: &[u8], out: &mut [u8]) -> Result<()> {
     let mut table = [Entry::default(); TABLE_SIZE];
     let Some(header) = literal_table(src, out, &mut table)? else {
         return Ok(());
@@ -378,7 +378,7 @@ impl Huffman {
 }
 
 /// `lit_fmt` 3: single-stream Huffman.
-fn literals_huffman(src: &[u8], out: &mut [u8]) -> Result<()> {
+pub(crate) fn literals_huffman(src: &[u8], out: &mut [u8]) -> Result<()> {
     let (table, header) = Huffman::read(src)?;
     let mut bits = Bits::new(&src[header..]);
     for b in out {

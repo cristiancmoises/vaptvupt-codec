@@ -11,22 +11,30 @@ remain the supported interface until the port is complete.
 - Add a Rust frame decoder (`rust/decoder`) for RAW, RLE and COMPRESSED
   blocks, multi-frame input, 2- and 3-byte offsets, the XXH64 footer,
   `--fast` checksum skipping and both BCJ inverses. The crate forbids
-  `unsafe` and does not allocate.
+  `unsafe`.
 - Decode SEQ ('S') and SEQ_V2 ('T') ENTROPY blocks in Rust with raw,
   tANS, 4-way tANS, Huffman and 4-stream Huffman literals, so the decoder
   reads current output of every mode. Literals are decoded into the tail of
   the block's output region instead of a heap buffer. As in C, unassigned
   `lit_fmt` values select raw literals. Where C would copy uninitialized
   literal bytes (a nonzero literal count with an empty literal section),
-  Rust rejects the block. The legacy 'H', 'A', 'I' and 'C' tags still
-  return `Unsupported`.
+  Rust rejects the block.
+- Decode the legacy 'H' (Huffman), 'A' (tANS), 'I' (4-way tANS) and 'C'
+  (order-1 context tANS) ENTROPY tags of format v0.3-v0.7, which current
+  encoders no longer emit. These are the only blocks that allocate: a
+  literal buffer of up to 64 KiB and, for 'C', up to 257 decode tables of
+  16 KiB; allocation failure returns `OutOfMemory` (`VV_ERR_NOMEM`). Other
+  blocks use at most about 66 KiB of stack. `Error::Unsupported` is
+  removed and `Error::c_code` now always returns a C error code.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,
   truncated, extended and bit-flipped frames. Accepted frames must decode to
   identical bytes. `tests/rust_decoder_relit.c` re-codes SEQ literals in all
   five formats with the C coders, so each format is decoded even when the
-  encoder never selects it; the report lists the tag and format counts.
+  encoder never selects it, and `tests/rust_decoder_legacy.c` converts FAST
+  frames' COMPRESSED blocks into each legacy tag. The report lists the tag
+  and format counts.
   Against the scalar C decoder the error codes also match;
   the AVX2 C path reports some corrupt literal runs as `VV_ERR_IO` (-1)
   where the scalar path and Rust report `VV_ERR_CORRUPT`.

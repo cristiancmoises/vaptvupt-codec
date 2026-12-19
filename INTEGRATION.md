@@ -72,9 +72,10 @@ The Rust frame decoder in `rust/decoder` (3.0.0 development) decodes whole
 frames into a caller buffer with `decompress` or `decompress_with`, using
 the same frame, block, offset, checksum and BCJ rules as
 `vv_decompress_flags`. It decodes RAW, RLE and COMPRESSED blocks and the
-SEQ ('S') and SEQ_V2 ('T') ENTROPY blocks of every current mode, and returns
-`Error::Unsupported(tag)` for the legacy 'H', 'A', 'I' and 'C' tags, which
-current encoders do not emit. Its decode tables use up to about 66 KiB of
+SEQ ('S') and SEQ_V2 ('T') ENTROPY blocks of every current mode, and the
+legacy 'H', 'A', 'I' and 'C' tags that current encoders no longer emit.
+Only legacy blocks allocate (up to about 4 MiB for a 'C' block); allocation
+failure returns `Error::OutOfMemory`. Other blocks use up to about 66 KiB of
 stack. On the test host it decoded balanced text at about 70% of the AVX2 C
 decoder's speed. `make rust-decoder-test` runs its
 unit tests; `make rust-decoder-parity` compares it with the C decoder on

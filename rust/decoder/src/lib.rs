@@ -8,8 +8,12 @@
 //!
 //! It decodes RAW, RLE and COMPRESSED blocks, ENTROPY blocks with the
 //! current SEQ ('S') and SEQ_V2 ('T') tags and every literal format, the
-//! XXH64 footer and both BCJ inverses. The legacy 'H', 'A', 'I' and 'C'
-//! entropy tags report [`Error::Unsupported`] until they are ported.
+//! legacy 'H', 'A', 'I' and 'C' tags of format v0.3-v0.7, the XXH64 footer
+//! and both BCJ inverses.
+//!
+//! Only legacy ENTROPY blocks allocate: a literal buffer of up to 64 KiB and,
+//! for 'C', up to 257 decode tables of 16 KiB. Allocation failure returns
+//! [`Error::OutOfMemory`]. Other blocks use at most about 66 KiB of stack.
 //!
 //! ```
 //! // One frame without checksum: a final RLE block of four 'a' bytes.
@@ -21,8 +25,11 @@
 //! assert_eq!(&out[..4], b"aaaa");
 //! ```
 
+extern crate alloc;
+
 pub mod bcj;
 mod entropy;
+mod legacy;
 
 use vaptvupt_xxh64 as xxh64;
 
@@ -44,19 +51,18 @@ pub enum Error {
     Overflow,
     /// A frame does not start with [`MAGIC`] (`VV_ERR_BAD_MAGIC`).
     BadMagic,
-    /// An ENTROPY block uses a legacy tag ('H', 'A', 'I' or 'C') this crate
-    /// cannot decode yet.
-    Unsupported(u8),
+    /// A legacy ENTROPY block's buffers could not be allocated (`VV_ERR_NOMEM`).
+    OutOfMemory,
 }
 
 impl Error {
-    /// The C library's error code, or `None` for [`Error::Unsupported`].
-    pub fn c_code(self) -> Option<i32> {
+    /// The C library's error code for this error.
+    pub fn c_code(self) -> i32 {
         match self {
-            Error::Corrupt => Some(-2),
-            Error::Overflow => Some(-4),
-            Error::BadMagic => Some(-5),
-            Error::Unsupported(_) => None,
+            Error::Corrupt => -2,
+            Error::OutOfMemory => -3,
+            Error::Overflow => -4,
+            Error::BadMagic => -5,
         }
     }
 }
@@ -141,7 +147,7 @@ fn decode_frame(
                 let csz = read_u24(input)?;
                 let tokens = take(input, csz)?;
                 let frame = &mut dst[frame_start..block_end];
-                let end = decode_tokens(tokens, frame, written - frame_start, window)?;
+                let end = decode_tokens(tokens, None, frame, written - frame_start, window)?;
                 if end != frame.len() {
                     return Err(Error::Corrupt);
                 }
@@ -153,16 +159,22 @@ fn decode_frame(
                 }
                 let payload = take(input, csz)?;
                 let (tag, body) = (payload[0], &payload[1..]);
-                let v2 = match tag {
-                    b'S' => false,
-                    b'T' => true,
-                    b'H' | b'A' | b'I' | b'C' => return Err(Error::Unsupported(tag)),
-                    _ => return Err(Error::Corrupt),
-                };
                 let frame = &mut dst[frame_start..block_end];
                 let start = written - frame_start;
-                let end = entropy::decode_sequences(body, frame, start, v2, window.max_offset)
-                    .map_err(|_| Error::Corrupt)?;
+                let end = match tag {
+                    b'S' | b'T' => entropy::decode_sequences(
+                        body,
+                        frame,
+                        start,
+                        tag == b'T',
+                        window.max_offset,
+                    )
+                    .map_err(|_| Error::Corrupt)?,
+                    b'H' | b'A' | b'I' | b'C' => {
+                        legacy::decode_block(tag, body, frame, start, window)?
+                    }
+                    _ => return Err(Error::Corrupt),
+                };
                 if end != frame.len() {
                     return Err(Error::Corrupt);
                 }
@@ -234,11 +246,14 @@ fn copy_match(out: &mut [u8], pos: usize, distance: usize, len: usize) {
     }
 }
 
-/// Decode a COMPRESSED token stream that must occupy all of `tokens`.
-/// `frame` spans from the frame start to the block end, and `pos` is the
-/// block start inside it. Returns the end position.
+/// Decode a token stream that must occupy all of `tokens`. Literal bytes
+/// follow their tokens inline, or come in order from `stripped` for legacy
+/// ENTROPY blocks, which need not use all of them. `frame` spans from the
+/// frame start to the block end, and `pos` is the block start inside it.
+/// Returns the end position.
 fn decode_tokens(
     mut tokens: &[u8],
+    mut stripped: Option<&[u8]>,
     frame: &mut [u8],
     mut pos: usize,
     window: Window,
@@ -249,14 +264,18 @@ fn decode_tokens(
         if literals == 15 {
             literals += extension(&mut tokens)?;
         }
-        if literals > tokens.len() {
+        let source = stripped.unwrap_or(tokens);
+        if literals > source.len() {
             return Err(Error::Corrupt);
         }
         if literals > frame.len() - pos {
             return Err(Error::Overflow);
         }
-        frame[pos..pos + literals].copy_from_slice(&tokens[..literals]);
-        tokens = &tokens[literals..];
+        frame[pos..pos + literals].copy_from_slice(&source[..literals]);
+        match &mut stripped {
+            Some(rest) => *rest = &rest[literals..],
+            None => tokens = &tokens[literals..],
+        }
         pos += literals;
         if tokens.is_empty() {
             // The final literal run may omit its match.
