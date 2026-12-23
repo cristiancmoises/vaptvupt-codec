@@ -6,6 +6,7 @@
 //! and `emit_seq` in `src/vv_encoder.c`. Every choice must match C exactly,
 //! because the encoder's output is compared byte for byte.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::{zeroed, Error};
@@ -17,8 +18,9 @@ const MAX_MATCH: usize = 65535;
 /// Without a match for this many bytes, a block is stored raw.
 const RAW_BAIL: u32 = 1 << 17;
 
+#[inline(always)]
 pub(crate) fn read32(data: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
+    u32::from_le_bytes(data[at..at + 4].try_into().expect("4 bytes"))
 }
 
 fn read24(data: &[u8], at: usize) -> u32 {
@@ -26,20 +28,23 @@ fn read24(data: &[u8], at: usize) -> u32 {
 }
 
 /// `hash_safe`: multiply-shift hash of 5 bytes, or of 4 when only 4 remain.
+#[inline(always)]
 pub(crate) fn hash(data: &[u8], pos: usize, end: usize) -> usize {
-    let lo = read32(data, pos);
     if end - pos >= 5 {
-        let v = u64::from(lo) | u64::from(data[pos + 4]) << 32;
+        let b: [u8; 5] = data[pos..pos + 5].try_into().expect("5 bytes");
+        let v = u64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]])) | u64::from(b[4]) << 32;
         (v.wrapping_mul(889_523_592_379) >> (64 - HASH_BITS)) as usize
     } else {
-        (lo.wrapping_mul(2_654_435_761) >> (32 - HASH_BITS)) as usize
+        (read32(data, pos).wrapping_mul(2_654_435_761) >> (32 - HASH_BITS)) as usize
     }
 }
 
+#[inline(always)]
 fn hash4(data: &[u8], pos: usize) -> usize {
     (read32(data, pos).wrapping_mul(2_654_435_761) >> (32 - HASH4_BITS)) as usize
 }
 
+#[inline(always)]
 fn hash3(data: &[u8], pos: usize) -> usize {
     (read24(data, pos).wrapping_mul(2_654_435_761) >> (32 - HASH3_BITS)) as usize
 }
@@ -51,6 +56,7 @@ pub(crate) fn ilog2(v: usize) -> i64 {
 
 /// Number of equal leading bytes of `data[a..]` and `data[b..]`, at most
 /// `max`.
+#[inline(always)]
 pub(crate) fn extend(data: &[u8], a: usize, b: usize, max: usize) -> usize {
     let mut len = 0;
     while len + 8 <= max {
@@ -103,8 +109,9 @@ pub(crate) struct Config {
 }
 
 pub(crate) struct Matcher {
-    /// Latest position for each hash, or -1.
-    pub(crate) table: Vec<i32>,
+    /// Latest position for each hash, or -1. A fixed size lets hash
+    /// indices skip bounds checks.
+    pub(crate) table: Box<[i32; 1 << HASH_BITS]>,
     /// Previous position with the same hash, indexed by `pos & mask`.
     pub(crate) chain: Vec<i32>,
     side4: Option<Side>,
@@ -126,7 +133,10 @@ impl Matcher {
         }
         let side = |on: bool, bits| on.then(|| Side::new(bits, slots)).transpose();
         Ok(Self {
-            table: zeroed(1 << HASH_BITS, -1)?,
+            table: zeroed(1 << HASH_BITS, -1)?
+                .into_boxed_slice()
+                .try_into()
+                .expect("hash table size"),
             chain: zeroed(slots, -1)?,
             side4: side(cfg.hash4, HASH4_BITS)?,
             side3: side(cfg.hash3, HASH3_BITS)?,
@@ -185,6 +195,7 @@ impl Matcher {
 
     /// `matcher_insert`, where `end - pos` may be 4, and, with `end` set to
     /// `pos + 5`, `matcher_insert_fast`.
+    #[inline(always)]
     pub(crate) fn insert(&mut self, data: &[u8], pos: usize, end: usize) {
         if pos + 4 > end {
             return;
@@ -390,30 +401,39 @@ pub(crate) trait MatchFinder {
 }
 
 impl MatchFinder for Matcher {
+    #[inline(always)]
     fn config(&self) -> &Config {
         &self.cfg
     }
+    #[inline(always)]
     fn reps(&self) -> &[u32; 3] {
         &self.rep
     }
+    #[inline(always)]
     fn max_match(&self) -> usize {
         self.max_match
     }
+    #[inline(always)]
     fn candidate(&self, data: &[u8], pos: usize, end: usize) -> i32 {
         self.table[hash(data, pos, end)]
     }
+    #[inline(always)]
     fn previous(&self, pos: usize) -> i32 {
         self.chain[pos & self.mask]
     }
+    #[inline(always)]
     fn insert(&mut self, data: &[u8], pos: usize, end: usize) {
         Matcher::insert(self, data, pos, end);
     }
+    #[inline(always)]
     fn update_rep(&mut self, offset: u32) {
         Matcher::update_rep(self, offset);
     }
+    #[inline(always)]
     fn rep_match(&self, data: &[u8], pos: usize, end: usize) -> Option<(usize, usize)> {
         Matcher::rep_match(self, data, pos, end)
     }
+    #[inline(always)]
     fn chain_match(&self, data: &[u8], pos: usize, end: usize) -> (usize, usize) {
         Matcher::chain_match(self, data, pos, end)
     }

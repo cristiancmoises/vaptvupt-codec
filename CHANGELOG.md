@@ -179,6 +179,13 @@ Fixed in the C encoder:
   with a fixed width. On the same files, plus 3 MB of base64 text, Rust
   now decodes at 82-97% of C in FAST mode and 85-99% in balanced and
   extreme mode.
+- Speed up the Rust encoder without changing its output. The match
+  finder's helpers and `MatchFinder` methods are inlined, 4- and 5-byte
+  reads take one bounds check, and the primary hash table has a fixed
+  size so hash indices need none. Steady-state encode against C built
+  with AVX2 rose from 64-69% to 84-89% of C in FAST mode and to 82-94% in
+  balanced and extreme mode; encoder parity still holds on all 6000
+  cases.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,
