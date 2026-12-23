@@ -109,6 +109,83 @@ literal and sequence coders, and `make rust-entropy-parity` compares them
 with the C coders. `make rust-encoder-test` runs its unit
 tests and `make rust-encoder-parity` compares it with the C encoder.
 
+Build the Rust development CLI with `make rust-cli` and run
+`build/rust/vaptvupt-rust -h`. Cargo users can also run
+`cargo build --offline --release --manifest-path rust/cli/Cargo.toml`.
+`make SIMD=0 rust-cli-parity` compares the development CLI against the
+scalar C CLI. The Rust CLI encodes sequentially when `-T` selects
+independent 4 MiB frames.
+
+### One-shot C consumers of the Rust development codec
+
+On Linux, `make rust-c-api` builds `build/rust/libvaptvupt_c_api.a` for
+the one-shot codec, the sequential multi-frame encoder, the frame
+metadata reader, the `vvz_*` functions, caller-owned FAST contexts
+and the `vv_cstream_*`/`vv_dstream_*`
+streaming functions. Use the existing
+`vaptvupt.h` and `vaptvupt_api.h` declarations. For example, link with
+`cc -Iinclude app.c build/rust/libvaptvupt_c_api.a -ldl -lpthread -lm`.
+The adapter copies successful results from initialized Rust scratch to
+support C destinations allocated with `malloc`. A production cutover
+requires further compatibility and performance qualification.
+The scratch allocation and final copy add memory and runtime costs.
+A preliminary Linux x86-64 measurement used the same `bench/bench_encode.c`
+harness for C and the Rust C adapter, `-O3 -flto` for C and `rustc -O`
+for Rust, 64 KiB fixtures,
+three alternating paired runs and each harness's 80 ms calibration.
+Median FAST encode times were 1.94, 2.19 and 3.01 times the C times for
+varying words, random data and a 43-byte period, respectively.
+These measurements cover these fixtures on the test host.
+
+The ABI uses Rust's default panic behavior at an `extern "C"` boundary.
+Recoverable errors use the existing negative C codes. Some underlying
+encoder allocations are infallible and can abort the process on exhaustion.
+
+
+`make SIMD=0 rust-c-api-parity` links the same C test against each
+backend and compares its frames byte for byte. It also links the
+existing exact-buffer and edge-case tests against the Rust archive,
+then runs the C CLI linked against Rust through the CLI parity and
+contract checks.
+
+`make SIMD=0 rust-stream-c-api-parity` compares the C and Rust streaming
+APIs using the same C caller. It compares compressed frames, return codes,
+consumed input and cumulative output counts, including resets, invalid
+options, changed destination addresses, overflow, terminal errors and
+BCJ reversal with a separately delivered footer. It also links the
+existing round-trip and decoder-boundary tests against Rust. The boundary
+test uses the C XXH64 helper to construct its checksum fixtures.
+
+The streaming adapter keeps decoded history in initialized Rust memory.
+Each successful call copies newly decoded bytes into the caller's stable
+destination. Finishing a frame republishes the full decoded prefix after
+BCJ inversion. Calls after completion return the cumulative size and
+consume zero input. The encoder and decoder handles must each be exclusive
+to one call at a time.
+
+### Caller-owned FAST contexts
+
+The Rust C adapter implements `vv_fast_context_size`,
+`vv_fast_context_alignment`, `vv_fast_context_init` and
+`vv_fast_context_compress`. Query size and alignment before allocating the
+caller-owned storage. Initialization validates options and capacity before
+changing storage, then initializes all bytes for Rust's borrowed slices.
+Compression uses the same greedy parser as the owned matcher, with a
+512 KiB root map and 16-bit chain entries. The context uses the original
+size ceilings of less than 600 KiB for a 4 KiB page and less than 750 KiB
+for a 64 KiB page. Encoding writes the frame into the context's scratch,
+copies its initialized prefix to the caller and clears the entire scratch
+before returning. No heap allocation or free is performed during context
+initialization or compression.
+
+`make SIMD=0 rust-fast-c-api-parity` runs the unchanged
+`tests/test_fast_workspace.c` with C reference compression/decompression
+and the Rust FAST context. The driver namespaces the C reference symbols
+to link both implementations into one process. Allocation interception,
+failure injection, storage canaries, scratch clearing, epoch rollover and
+reuse checks remain active. The test compares 5316 encoded frames against
+the C reference.
+
 The Rust compatibility workflow runs these checks and `make rust-checksum-test`
 with Rust 1.80.0 and stable. It builds the 2.65.13 reference CLI from commit
 `455ab7b63e668348d184e8a96e2b0c2c734b0562`. To reproduce the comparison,

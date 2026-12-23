@@ -43,6 +43,7 @@ SIMD ?= 1
 SMALL_FAST_CONTEXT ?= 0
 RUSTC ?= rustc
 RUST_BUILD ?= build/rust
+RUST_C_API_LIBS ?= -ldl -lpthread -lm
 ifeq ($(SMALL_FAST_CONTEXT),1)
 override CFLAGS += -DVV_SMALL_FAST_CONTEXT=1
 else ifneq ($(SMALL_FAST_CONTEXT),0)
@@ -158,7 +159,7 @@ $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN): $(CORE_HEADERS)
 
 all: $(TARGET)
 
-.PHONY: rust-checksum-test rust-tokens-test rust-token-parity bench-rust-checksum rust-decoder-test rust-decoder-parity rust-encoder-test rust-encoder-parity rust-entropy-parity
+.PHONY: rust-fast-c-api-parity rust-stream-c-api-parity rust-codec-libs rust-cli rust-cli-parity rust-c-api rust-c-api-parity rust-checksum-test rust-tokens-test rust-token-parity bench-rust-checksum rust-decoder-test rust-decoder-parity rust-encoder-test rust-encoder-parity rust-entropy-parity
 rust-tokens-test:
 	@mkdir -p "$(RUST_BUILD)"
 	$(RUSTC) --edition=2021 -D warnings --test rust/plain-tokens/src/lib.rs -o "$(RUST_BUILD)/test_tokens"
@@ -192,6 +193,54 @@ rust-encoder-test: rust-decoder-test
 	"$(RUST_BUILD)/test_encoder"
 	$(RUSTC) --edition=2021 -D warnings -C opt-level=3 --test rust/encoder/src/lib.rs $(RUST_ENCODER_EXTERNS) -o "$(RUST_BUILD)/test_encoder_opt"
 	"$(RUST_BUILD)/test_encoder_opt"
+
+rust-codec-libs:
+	@mkdir -p "$(RUST_BUILD)"
+	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_xxh64 --crate-type rlib rust/xxh64/src/lib.rs -o "$(RUST_BUILD)/libvaptvupt_xxh64.rlib"
+	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_decoder --crate-type rlib rust/decoder/src/lib.rs --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" -o "$(RUST_BUILD)/libvaptvupt_decoder.rlib"
+	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_encoder --crate-type rlib rust/encoder/src/lib.rs $(RUST_ENCODER_EXTERNS) -o "$(RUST_BUILD)/libvaptvupt_encoder.rlib"
+
+# Build the dependency-free Rust development CLI with the same compiler as CI.
+rust-cli: rust-codec-libs
+	CARGO_PKG_VERSION="$$(sed -n 's/^version = "\(.*\)"/\1/p' rust/cli/Cargo.toml)" $(RUSTC) --edition=2021 -D warnings -O rust/cli/src/main.rs $(RUST_ENCODER_EXTERNS) --extern "vaptvupt_encoder=$(RUST_BUILD)/libvaptvupt_encoder.rlib" -o "$(RUST_BUILD)/vaptvupt-rust"
+
+rust-cli-parity: rust-cli $(TARGET)
+	python3 tests/rust_cli_parity.py "./$(TARGET)" "$(RUST_BUILD)/vaptvupt-rust"
+	VV_BIN="$(RUST_BUILD)/vaptvupt-rust" python3 tests/cli_contract.py
+
+# Development archive for the existing one-shot C declarations.
+rust-c-api: rust-codec-libs
+	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_c_api --crate-type staticlib rust/c-api/src/lib.rs $(RUST_ENCODER_EXTERNS) --extern "vaptvupt_encoder=$(RUST_BUILD)/libvaptvupt_encoder.rlib" -o "$(RUST_BUILD)/libvaptvupt_c_api.a"
+
+rust-c-api-parity: rust-c-api $(TARGET)
+	$(CC) $(CFLAGS) $(SIMD_FLAGS) tests/rust_c_api.c $(CORE_SRC) $(LDFLAGS) -o "$(RUST_BUILD)/c-api-oracle"
+	$(CC) $(CFLAGS) tests/rust_c_api.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-check"
+	"$(RUST_BUILD)/c-api-oracle" > "$(RUST_BUILD)/c-api-c.frames"
+	"$(RUST_BUILD)/c-api-check" > "$(RUST_BUILD)/c-api-rust.frames"
+	cmp "$(RUST_BUILD)/c-api-c.frames" "$(RUST_BUILD)/c-api-rust.frames"
+	$(CC) $(CFLAGS) tests/test_exact_buffer_decode.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-exact"
+	"$(RUST_BUILD)/c-api-exact"
+	$(CC) $(CFLAGS) tests/test_edge_cases.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-edge"
+	"$(RUST_BUILD)/c-api-edge"
+	$(CC) $(CFLAGS) src/main.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-cli"
+	python3 tests/rust_cli_parity.py "./$(TARGET)" "$(RUST_BUILD)/c-api-cli" --c-frontend
+	VV_BIN="$(RUST_BUILD)/c-api-cli" python3 tests/cli_contract.py
+
+# Compare stream bytes and every C call's status and counters.
+rust-stream-c-api-parity: rust-c-api
+	$(CC) $(CFLAGS) $(SIMD_FLAGS) tests/rust_stream_c_api.c $(CORE_SRC) $(LDFLAGS) -o "$(RUST_BUILD)/c-stream-oracle"
+	$(CC) $(CFLAGS) tests/rust_stream_c_api.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-stream-check"
+	"$(RUST_BUILD)/c-stream-oracle" > "$(RUST_BUILD)/c-stream-c.trace"
+	"$(RUST_BUILD)/c-stream-check" > "$(RUST_BUILD)/c-stream-rust.trace"
+	cmp "$(RUST_BUILD)/c-stream-c.trace" "$(RUST_BUILD)/c-stream-rust.trace"
+	$(CC) $(CFLAGS) tests/test_roundtrip.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-stream-roundtrip"
+	"$(RUST_BUILD)/c-stream-roundtrip"
+	$(CC) $(CFLAGS) tests/test_decoder_bounds.c src/vv_xxh64.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-stream-bounds"
+	"$(RUST_BUILD)/c-stream-bounds"
+
+# Reuse the caller-owned page tests with the Rust C ABI.
+rust-fast-c-api-parity: rust-c-api
+	CC="$(CC)" RUST_C_API_ARCHIVE="$(RUST_BUILD)/libvaptvupt_c_api.a" python3 tests/rust_fast_c_api_parity.py
 
 # Compare the Rust encoder with vv_compress byte for byte in every mode.
 rust-encoder-parity:

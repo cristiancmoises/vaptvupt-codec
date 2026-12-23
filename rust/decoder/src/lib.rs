@@ -34,8 +34,9 @@ mod entropy;
 mod legacy;
 mod stream;
 
-pub use stream::{Progress, StreamDecoder};
+pub use stream::{Progress, StreamDecoder, StreamError};
 
+use alloc::vec::Vec;
 use vaptvupt_xxh64 as xxh64;
 
 /// Frame magic, little-endian (bytes 00 01 56 56).
@@ -91,6 +92,53 @@ pub fn decompress(src: &[u8], dst: &mut [u8]) -> Result<usize, Error> {
 
 /// [`decompress`] with explicit [`Options`].
 pub fn decompress_with(src: &[u8], dst: &mut [u8], options: Options) -> Result<usize, Error> {
+    decode_frames(src, &mut Output::Fixed(dst), options)
+}
+
+/// Decode every frame into a vector, growing it only for complete blocks.
+///
+/// The previous contents are discarded. On error the vector may contain
+/// partially decoded bytes. `limit` caps the decoded size independently
+/// of the vector's capacity.
+pub fn decompress_grow(
+    src: &[u8],
+    dst: &mut Vec<u8>,
+    limit: usize,
+    options: Options,
+) -> Result<usize, Error> {
+    dst.clear();
+    decode_frames(src, &mut Output::Growing(dst, limit), options)
+}
+
+enum Output<'a> {
+    Fixed(&'a mut [u8]),
+    Growing(&'a mut Vec<u8>, usize),
+}
+
+impl Output<'_> {
+    fn limit(&self) -> usize {
+        match self {
+            Self::Fixed(dst) => dst.len(),
+            Self::Growing(_, limit) => *limit,
+        }
+    }
+
+    fn prefix(&mut self, len: usize) -> Result<&mut [u8], Error> {
+        match self {
+            Self::Fixed(dst) => Ok(&mut dst[..len]),
+            Self::Growing(dst, _) => {
+                if len > dst.len() {
+                    dst.try_reserve(len - dst.len())
+                        .map_err(|_| Error::OutOfMemory)?;
+                    dst.resize(len, 0);
+                }
+                Ok(&mut dst[..len])
+            }
+        }
+    }
+}
+
+fn decode_frames(src: &[u8], dst: &mut Output<'_>, options: Options) -> Result<usize, Error> {
     if src.len() < HEADER_LEN {
         return Err(Error::Corrupt);
     }
@@ -100,6 +148,35 @@ pub fn decompress_with(src: &[u8], dst: &mut [u8], options: Options) -> Result<u
         written = decode_frame(&mut input, dst, written, options)?;
     }
     Ok(written)
+}
+
+/// Sum decoded block sizes across all frames, up to `limit`.
+///
+/// This checks the framing needed to size an output buffer, including
+/// bounds on every block body. Decode separately to validate the payload
+/// and verify its checksums. The header's content-size hint is ignored
+/// because it can be zero in streaming frames.
+pub fn decompressed_size(mut input: &[u8], limit: usize) -> Result<usize, Error> {
+    if input.is_empty() {
+        return Err(Error::Corrupt);
+    }
+    let mut total = 0;
+    while !input.is_empty() {
+        let (flags, _) = parse_header(take(&mut input, HEADER_LEN)?)?;
+        loop {
+            let (packed, size) = block_header(take(&mut input, 4)?, limit - total)?;
+            let len = body_len(packed, size, input).ok_or(Error::Corrupt)?;
+            take(&mut input, len)?;
+            total += size;
+            if packed & 4 != 0 {
+                break;
+            }
+        }
+        if flags & 1 != 0 {
+            take(&mut input, FOOTER_LEN)?;
+        }
+    }
+    Ok(total)
 }
 
 fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8], Error> {
@@ -131,6 +208,31 @@ fn parse_header(header: &[u8]) -> Result<(u8, Window), Error> {
         offset_bytes: if header[7] > 16 { 3 } else { 2 },
     };
     Ok((flags, window))
+}
+
+/// First-frame metadata validated by the same header parser as decoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameInfo {
+    pub version: u8,
+    pub has_checksum: u8,
+    pub mode_hint: u8,
+    pub window_log: u8,
+    /// Zero when the encoder did not know the size in advance.
+    pub content_size: u64,
+}
+
+/// Read the frame header without decoding any block or verifying a checksum.
+pub fn frame_info(src: &[u8]) -> Result<FrameInfo, Error> {
+    let header = src.first_chunk::<HEADER_LEN>().ok_or(Error::Corrupt)?;
+    let (flags, _) = parse_header(header)?;
+    let [_, _, _, _, version, _, mode_hint, window_log, a, b, c, d, e, f, g, h] = *header;
+    Ok(FrameInfo {
+        version,
+        has_checksum: flags & 1,
+        mode_hint,
+        window_log,
+        content_size: u64::from_le_bytes([a, b, c, d, e, f, g, h]),
+    })
 }
 
 /// Read a block header and check its decoded size against `room`.
@@ -224,23 +326,24 @@ fn finish(frame: &mut [u8], flags: u8) {
 
 fn decode_frame(
     input: &mut &[u8],
-    dst: &mut [u8],
+    dst: &mut Output<'_>,
     frame_start: usize,
     options: Options,
 ) -> Result<usize, Error> {
     let (flags, window) = parse_header(take(input, HEADER_LEN)?)?;
     let mut written = frame_start;
     loop {
-        let (packed, size) = block_header(take(input, 4)?, dst.len() - written)?;
+        let (packed, size) = block_header(take(input, 4)?, dst.limit() - written)?;
         let body = take(input, body_len(packed, size, input).ok_or(Error::Corrupt)?)?;
-        decode_block(packed, size, body, dst, frame_start, written, window)?;
+        let output = dst.prefix(written + size)?;
+        decode_block(packed, size, body, output, frame_start, written, window)?;
         written += size;
         if packed & 4 != 0 {
             break;
         }
     }
 
-    let frame = &mut dst[frame_start..written];
+    let frame = &mut dst.prefix(written)?[frame_start..];
     if flags & 1 != 0 {
         let expected = (!options.skip_checksum).then(|| xxh64::hash(frame, 0));
         check_footer(take(input, FOOTER_LEN)?, expected)?;
@@ -375,6 +478,61 @@ mod tests {
             .iter()
             .map(|b| 4 + b.2.len() + if b.0 == 1 { 3 } else { 0 })
             .sum::<usize>()
+    }
+
+    #[test]
+    fn growing_output_matches_fixed_buffers_on_corrupt_and_short_frames() {
+        let blocks: &[(u32, bool, &[u8], usize)] =
+            &[(0, false, b"wxyz", 4), (1, true, &[0x00, 4, 0], 4)];
+        let src = frame(0, blocks);
+        let len = len_of(blocks);
+        for capacity in [0, 3, 4, 7, 8, 9] {
+            for cut in 0..=len {
+                for flip in 0..=len {
+                    let mut candidate = src[..cut].to_vec();
+                    if let Some(byte) = candidate.get_mut(flip) {
+                        *byte ^= 0xFF;
+                    }
+                    let mut fixed = alloc::vec![0; capacity];
+                    let mut growing = alloc::vec![0xA5; 100];
+                    let expected = decompress(&candidate, &mut fixed);
+                    let actual =
+                        decompress_grow(&candidate, &mut growing, capacity, Options::default());
+                    assert_eq!(
+                        actual, expected,
+                        "capacity={capacity} cut={cut} flip={flip}"
+                    );
+                    if let Ok(n) = actual {
+                        assert_eq!(&growing[..], &fixed[..n]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn growing_output_keeps_history_within_each_frame() {
+        let blocks: &[(u32, bool, &[u8], usize)] =
+            &[(0, false, b"wxyz", 4), (1, true, &[0x00, 4, 0], 4)];
+        let first = frame(0, blocks);
+        let mut src = first[..len_of(blocks)].to_vec();
+        src.extend_from_slice(&first[..len_of(blocks)]);
+        let mut out = alloc::vec![0xA5; 100];
+        assert_eq!(
+            decompress_grow(&src, &mut out, 16, Options::default()),
+            Ok(16)
+        );
+        assert_eq!(&out, b"wxyzwxyzwxyzwxyz");
+
+        // The second frame starts with a match and cannot use the first
+        // frame's output as dictionary history.
+        let bad = frame(0, &[(1, true, &[0x00, 4, 0], 4)]);
+        src.truncate(len_of(blocks));
+        src.extend_from_slice(&bad[..23]);
+        assert_eq!(
+            decompress_grow(&src, &mut out, 16, Options::default()),
+            Err(Error::Corrupt),
+        );
     }
 
     #[test]

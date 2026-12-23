@@ -1,0 +1,750 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! C ABI for the Rust codec. See include/vaptvupt.h and
+//! include/vaptvupt_api.h for the corresponding C declarations.
+
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use std::ffi::{c_int, c_uint};
+use std::ptr;
+use std::slice;
+
+use vaptvupt_decoder as decoder;
+use vaptvupt_encoder::{self as encoder, Filter, Mode, Options};
+
+const PARAM: i64 = -6;
+const OVERFLOW: i64 = -4;
+const NOMEM: i64 = -3;
+const MAX_SLICE: usize = isize::MAX as usize;
+const DEFAULT_CHUNK: usize = 4 << 20;
+
+/// Mirror of vv_options_t. Use an integer for the mode so unknown C values
+/// can be rejected before constructing a Rust enum.
+#[repr(C)]
+pub struct COptions {
+    mode: c_int,
+    window_log: u8,
+    checksum: c_int,
+    verbose: c_int,
+    format_v2: c_int,
+    compat_v246_5_decoder: c_int,
+    filter_x86: c_int,
+    filter_arm64: c_int,
+    filter_auto: c_int,
+    depth_override: u32,
+    accel: u32,
+    no_rep: c_int,
+}
+
+impl COptions {
+    fn convert(&self) -> Result<Options, i64> {
+        let mode = match self.mode {
+            0 => Mode::Fast,
+            1 => Mode::Balanced,
+            2 => Mode::Extreme,
+            _ => return Err(PARAM),
+        };
+        if self.window_log != 0 && !(10..=24).contains(&self.window_log) {
+            return Err(PARAM);
+        }
+        let filter = match (
+            self.filter_x86 != 0,
+            self.filter_arm64 != 0,
+            self.filter_auto != 0,
+        ) {
+            (true, true, _) => return Err(PARAM),
+            (true, false, _) => Filter::X86,
+            (false, true, _) => Filter::Arm64,
+            (false, false, true) => Filter::Auto,
+            _ => Filter::None,
+        };
+        Ok(Options {
+            mode,
+            window_log: self.window_log,
+            checksum: self.checksum != 0,
+            filter,
+            depth: self.depth_override,
+            accel: self.accel,
+            no_rep: self.no_rep != 0,
+            format_v2: self.format_v2 != 0,
+            compat_v246_5: self.compat_v246_5_decoder != 0,
+        })
+    }
+}
+
+#[repr(C)]
+pub struct CFrameInfo {
+    version: u8,
+    has_checksum: u8,
+    mode_hint: u8,
+    window_log: u8,
+    content_size: u64,
+}
+
+#[no_mangle]
+pub extern "C" fn vv_compress_bound(src_len: usize) -> usize {
+    encoder::compress_bound(src_len).unwrap_or(0)
+}
+
+// The caller grants read access to the whole source for this call.
+// Empty C inputs may use NULL where the entry point allows it.
+unsafe fn input<'a>(src: *const u8, len: usize) -> &'a [u8] {
+    if len == 0 {
+        &[]
+    } else {
+        // SAFETY: the ABI caller supplies a valid source of at least len
+        // bytes. The entry point rejects NULL and lengths exceeding isize.
+        unsafe { slice::from_raw_parts(src, len) }
+    }
+}
+
+// C destinations can be uninitialized. Only copy initialized result bytes
+// across the boundary and never construct a Rust reference to the C output.
+struct Scratch(Vec<u8>);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        self.0.fill(0);
+        std::hint::black_box(&self.0);
+    }
+}
+
+unsafe fn write_output(output: &Scratch, written: usize, dst: *mut u8) {
+    if written != 0 {
+        // SAFETY: the caller provides a destination of at least its declared
+        // capacity. The codec validated that written fits, and the private
+        // allocation cannot overlap the caller's destination.
+        unsafe { ptr::copy_nonoverlapping(output.0.as_ptr(), dst, written) };
+    }
+}
+
+unsafe fn compress(
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    options: Options,
+    chunk: Option<usize>,
+) -> i64 {
+    if dst.is_null() || (src.is_null() && src_len != 0) {
+        return PARAM;
+    }
+    if src_len > MAX_SLICE || (chunk.is_none() && src_len > encoder::MAX_INPUT) {
+        return OVERFLOW;
+    }
+    let bound = if let Some(chunk) = chunk.filter(|&n| src_len > n) {
+        if chunk > encoder::MAX_INPUT {
+            return OVERFLOW;
+        }
+        let full = encoder::compress_bound(chunk).expect("one-shot bound");
+        let len = src_len % chunk;
+        let tail = if len == 0 {
+            0
+        } else {
+            encoder::compress_bound(len).expect("one-shot bound")
+        };
+        (src_len / chunk)
+            .checked_mul(full)
+            .and_then(|n| n.checked_add(tail))
+    } else {
+        if src_len > encoder::MAX_INPUT {
+            return OVERFLOW;
+        }
+        encoder::compress_bound(src_len)
+    };
+    let mut output = Scratch(Vec::new());
+    let cap = bound.unwrap_or(usize::MAX).min(dst_cap);
+    if cap > MAX_SLICE {
+        return OVERFLOW;
+    }
+    if output.0.try_reserve_exact(cap).is_err() {
+        return NOMEM;
+    }
+    output.0.resize(cap, 0);
+    // SAFETY: the entry point passes through the caller's source contract.
+    let source = unsafe { input(src, src_len) };
+    let result = if let Some(chunk) = chunk {
+        encoder::compress_chunked(source, &mut output.0, &options, chunk)
+    } else {
+        encoder::compress(source, &mut output.0, &options)
+    };
+    match result {
+        Ok(written) => {
+            // SAFETY: only the successfully encoded prefix is copied.
+            unsafe { write_output(&output, written, dst) };
+            written as i64
+        }
+        Err(err) => i64::from(err.c_code()),
+    }
+}
+
+/// # Safety
+/// `src` and `dst` must obey the buffer contract in vaptvupt.h. Non-null
+/// `options` must point to an initialized, aligned vv_options_t.
+#[no_mangle]
+pub unsafe extern "C" fn vv_compress(
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    options: *const COptions,
+) -> i64 {
+    // SAFETY: non-null options are valid for reading by the API contract.
+    let options = match unsafe { options.as_ref() }
+        .map(COptions::convert)
+        .transpose()
+    {
+        Ok(options) => options.unwrap_or_default(),
+        Err(code) => return code,
+    };
+    // SAFETY: this entry point inherits the caller's buffer contract.
+    unsafe { compress(src, src_len, dst, dst_cap, options, None) }
+}
+
+/// Sequential variant of vv_compress_mt (matching the default C build).
+///
+/// # Safety
+/// Same source, destination and options contract as [vv_compress].
+#[no_mangle]
+pub unsafe extern "C" fn vv_compress_mt(
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    options: *const COptions,
+    _nthreads: c_uint,
+    chunk_size: usize,
+) -> i64 {
+    // SAFETY: non-null options are valid for reading by the API contract.
+    let options = match unsafe { options.as_ref() }
+        .map(COptions::convert)
+        .transpose()
+    {
+        Ok(options) => options.unwrap_or_default(),
+        Err(code) => return code,
+    };
+    let chunk = if chunk_size == 0 {
+        DEFAULT_CHUNK
+    } else {
+        chunk_size.max(decoder::MAX_BLOCK_SIZE)
+    };
+    // SAFETY: this entry point inherits the caller's buffer contract.
+    unsafe { compress(src, src_len, dst, dst_cap, options, Some(chunk)) }
+}
+
+/// # Safety
+/// The buffers must obey the source and destination contract in vaptvupt.h.
+#[no_mangle]
+pub unsafe extern "C" fn vv_decompress_flags(
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    flags: u32,
+) -> i64 {
+    if src.is_null() || dst.is_null() {
+        return PARAM;
+    }
+    if src_len > MAX_SLICE {
+        return OVERFLOW;
+    }
+    // SAFETY: the caller supplies readable input of the declared length.
+    let source = unsafe { input(src, src_len) };
+    let mut output = Scratch(Vec::new());
+    let options = decoder::Options {
+        skip_checksum: flags & 1 != 0,
+    };
+    match decoder::decompress_grow(source, &mut output.0, dst_cap.min(MAX_SLICE), options) {
+        Ok(written) => {
+            // SAFETY: the decoder constrained the result to dst_cap.
+            unsafe { write_output(&output, written, dst) };
+            written as i64
+        }
+        Err(err) => i64::from(err.c_code()),
+    }
+}
+
+/// # Safety
+/// Same buffer contract as [vv_decompress_flags].
+#[no_mangle]
+pub unsafe extern "C" fn vv_decompress(
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+) -> i64 {
+    // SAFETY: this entry point inherits the caller's buffer contract.
+    unsafe { vv_decompress_flags(src, src_len, dst, dst_cap, 0) }
+}
+
+/// # Safety
+/// The source must be readable for src_len bytes. Non-null info must point
+/// to aligned writable storage for vv_frame_info_t.
+#[no_mangle]
+pub unsafe extern "C" fn vv_get_frame_info(
+    src: *const u8,
+    src_len: usize,
+    info: *mut CFrameInfo,
+) -> c_int {
+    if src.is_null() || info.is_null() {
+        return PARAM as c_int;
+    }
+    // SAFETY: the caller provides src_len readable bytes. Only the first
+    // 16 are needed, so a larger advertised size cannot overflow a slice.
+    let source = unsafe { input(src, src_len.min(16)) };
+    match decoder::frame_info(source) {
+        Ok(header) => {
+            // SAFETY: info is aligned, valid writable storage; no existing
+            // initialized value is required.
+            unsafe {
+                info.write(CFrameInfo {
+                    version: header.version,
+                    has_checksum: header.has_checksum,
+                    mode_hint: header.mode_hint,
+                    window_log: header.window_log,
+                    content_size: header.content_size,
+                });
+            }
+            0
+        }
+        Err(err) => err.c_code(),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn vvz_compress_bound(src_len: usize) -> usize {
+    vv_compress_bound(src_len)
+}
+
+/// # Safety
+/// Same source and destination contract as [vv_compress].
+#[no_mangle]
+pub unsafe extern "C" fn vvz_compress(
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    level: c_int,
+) -> i64 {
+    let mode = match level {
+        ..=2 => Mode::Fast,
+        3..=7 => Mode::Balanced,
+        _ => Mode::Extreme,
+    };
+    // SAFETY: this entry point inherits the caller's buffer contract.
+    unsafe {
+        compress(
+            src,
+            src_len,
+            dst,
+            dst_cap,
+            Options {
+                mode,
+                ..Options::default()
+            },
+            None,
+        )
+    }
+}
+
+/// # Safety
+/// Same source and destination contract as [vv_decompress].
+#[no_mangle]
+pub unsafe extern "C" fn vvz_decompress(
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+) -> i64 {
+    // SAFETY: this entry point inherits the caller's buffer contract.
+    unsafe { vv_decompress(src, src_len, dst, dst_cap) }
+}
+
+// The global allocator and Box use the same allocation layout. Allocating
+// explicitly makes create return NULL when allocation of the handle fails.
+fn handle<T>(value: T) -> *mut T {
+    // SAFETY: T is nonzero-sized and has a valid Layout. No reference is
+    // formed until allocation succeeds and the value has been initialized.
+    let memory = unsafe { std::alloc::alloc(std::alloc::Layout::new::<T>()).cast::<T>() };
+    if !memory.is_null() {
+        // SAFETY: memory is aligned and large enough for T.
+        unsafe { memory.write(value) };
+    }
+    memory
+}
+
+pub struct CStream {
+    stream: encoder::StreamEncoder,
+    output: Scratch,
+}
+
+pub struct DStream {
+    stream: decoder::StreamDecoder,
+    output: Scratch,
+    published: usize,
+    finished: bool,
+}
+
+/// # Safety
+/// Non-null options must be an initialized, aligned vv_options_t.
+#[no_mangle]
+pub unsafe extern "C" fn vv_cstream_create(options: *const COptions) -> *mut CStream {
+    // SAFETY: valid non-null options are guaranteed by the C contract.
+    let options = match unsafe { options.as_ref() }
+        .map(COptions::convert)
+        .transpose()
+    {
+        Ok(options) => options.unwrap_or_default(),
+        Err(_) => return ptr::null_mut(),
+    };
+    match encoder::StreamEncoder::new(&options) {
+        Ok(stream) => handle(CStream {
+            stream,
+            output: Scratch(Vec::new()),
+        }),
+        Err(_) => ptr::null_mut(),
+    }
+}
+
+/// # Safety
+/// ctx must be NULL or a live, exclusive handle from vv_cstream_create.
+/// Non-null options must be an initialized, aligned vv_options_t.
+#[no_mangle]
+pub unsafe extern "C" fn vv_cstream_reset(ctx: *mut CStream, options: *const COptions) -> c_int {
+    // SAFETY: a non-null ctx is a valid exclusive stream handle.
+    let Some(ctx) = (unsafe { ctx.as_mut() }) else {
+        return PARAM as c_int;
+    };
+    // SAFETY: valid non-null options are guaranteed by the C contract.
+    let options = match unsafe { options.as_ref() }
+        .map(COptions::convert)
+        .transpose()
+    {
+        Ok(options) => options,
+        Err(code) => return code as c_int,
+    };
+    match ctx.stream.reset(options.as_ref()) {
+        Ok(()) => {
+            ctx.output.0.fill(0);
+            ctx.output.0.clear();
+            0
+        }
+        Err(err) => err.c_code(),
+    }
+}
+
+/// # Safety
+/// ctx is an exclusive live handle. Source, destination and written obey
+/// the buffer and nonoverlap requirements in vaptvupt.h.
+#[no_mangle]
+pub unsafe extern "C" fn vv_cstream_compress_chunk(
+    ctx: *mut CStream,
+    chunk: *const u8,
+    chunk_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    written: *mut usize,
+    is_last: c_int,
+) -> c_int {
+    if ctx.is_null()
+        || dst.is_null()
+        || written.is_null()
+        || (chunk.is_null() && chunk_len != 0)
+        || chunk_len > decoder::MAX_BLOCK_SIZE
+    {
+        return PARAM as c_int;
+    }
+    // SAFETY: all non-null pointers obey the caller's stream contract.
+    let ctx = unsafe { &mut *ctx };
+    // SAFETY: written points to valid writable size_t storage.
+    unsafe { written.write(0) };
+    let cap = (encoder::compress_bound(chunk_len).expect("block bound") + 24).min(dst_cap);
+    ctx.output.0.fill(0);
+    ctx.output.0.clear();
+    if ctx.output.0.try_reserve(cap).is_err() {
+        return NOMEM as c_int;
+    }
+    ctx.output.0.resize(cap, 0);
+    // SAFETY: nonempty chunk has a valid source of at most one block.
+    let source = unsafe { input(chunk, chunk_len) };
+    match ctx
+        .stream
+        .compress_chunk(source, &mut ctx.output.0, is_last != 0)
+    {
+        Ok(n) => {
+            // SAFETY: n fits the destination and written is writable.
+            unsafe {
+                write_output(&ctx.output, n, dst);
+                written.write(n);
+            }
+            0
+        }
+        Err(err) => err.c_code(),
+    }
+}
+
+/// # Safety
+/// ctx must be NULL or an unreleased handle from vv_cstream_create.
+/// No other call may use it during or after destruction.
+#[no_mangle]
+pub unsafe extern "C" fn vv_cstream_destroy(ctx: *mut CStream) {
+    if !ctx.is_null() {
+        // SAFETY: handle uses the global allocator with Box's exact layout.
+        unsafe { drop(Box::from_raw(ctx)) };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn vv_dstream_create() -> *mut DStream {
+    handle(DStream {
+        stream: decoder::StreamDecoder::new(),
+        output: Scratch(Vec::new()),
+        published: 0,
+        finished: false,
+    })
+}
+
+/// # Safety
+/// ctx must be NULL or an exclusive live handle from vv_dstream_create.
+#[no_mangle]
+pub unsafe extern "C" fn vv_dstream_reset(ctx: *mut DStream) -> c_int {
+    // SAFETY: non-null ctx is an exclusive live stream handle.
+    let Some(ctx) = (unsafe { ctx.as_mut() }) else {
+        return PARAM as c_int;
+    };
+    ctx.stream.reset();
+    ctx.output.0.fill(0);
+    ctx.output.0.clear();
+    ctx.published = 0;
+    ctx.finished = false;
+    0
+}
+
+/// # Safety
+/// ctx is an exclusive live handle. All buffers and counters obey the
+/// streaming contract in vaptvupt.h. Keep the destination address stable
+/// for the frame and preserve the bytes already written to it.
+#[no_mangle]
+pub unsafe extern "C" fn vv_dstream_decompress_chunk(
+    ctx: *mut DStream,
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    consumed: *mut usize,
+    written: *mut usize,
+) -> c_int {
+    if ctx.is_null()
+        || dst.is_null()
+        || consumed.is_null()
+        || written.is_null()
+        || (src.is_null() && src_len != 0)
+    {
+        return PARAM as c_int;
+    }
+    // SAFETY: the counters are valid writable size_t storage.
+    unsafe {
+        consumed.write(0);
+        written.write(0);
+    }
+    if src_len > MAX_SLICE {
+        return OVERFLOW as c_int;
+    }
+    // SAFETY: the caller provides an exclusive live context and readable
+    // source of src_len bytes, with NULL allowed for empty input.
+    let ctx = unsafe { &mut *ctx };
+    let source = unsafe { input(src, src_len) };
+    match ctx.stream.decompress_chunk_grow(
+        source,
+        &mut ctx.output.0,
+        dst_cap.min(MAX_SLICE),
+        dst as usize,
+    ) {
+        Ok(progress) => {
+            // BCJ inversion rewrites earlier output once the frame ends.
+            // Intermediate calls copy just the new blocks. A post-completion
+            // call can change destination/capacity in C, so copy nothing when
+            // the cumulative output was already published in full.
+            let start = if progress.finished && !ctx.finished {
+                0
+            } else {
+                ctx.published
+            };
+            let end = progress.written;
+            if start < end {
+                // SAFETY: decoding checked the current destination capacity
+                // before new output. The private initialized prefix cannot
+                // overlap the caller's destination.
+                unsafe {
+                    ptr::copy_nonoverlapping(
+                        ctx.output.0.as_ptr().add(start),
+                        dst.add(start),
+                        end - start,
+                    );
+                }
+            }
+            ctx.published = end;
+            ctx.finished = progress.finished;
+            // SAFETY: both counters are valid writable storage.
+            unsafe {
+                consumed.write(progress.consumed);
+                written.write(progress.written);
+            }
+            c_int::from(progress.finished)
+        }
+        Err(failure) => {
+            // SAFETY: consumed is writable even when decoding failed.
+            unsafe { consumed.write(failure.consumed) };
+            failure.error.c_code()
+        }
+    }
+}
+
+/// # Safety
+/// ctx must be NULL or an unreleased handle from vv_dstream_create.
+/// No other call may use it during or after destruction.
+#[no_mangle]
+pub unsafe extern "C" fn vv_dstream_destroy(ctx: *mut DStream) {
+    if !ctx.is_null() {
+        // SAFETY: handle uses the global allocator with Box's exact layout.
+        unsafe { drop(Box::from_raw(ctx)) };
+    }
+}
+
+pub struct FastContext {
+    options: Options,
+    max_input: usize,
+    next_base: u32,
+}
+
+#[no_mangle]
+pub extern "C" fn vv_fast_context_alignment() -> usize {
+    std::mem::align_of::<FastContext>()
+}
+
+#[no_mangle]
+pub extern "C" fn vv_fast_context_size(max_input: usize) -> usize {
+    encoder::page::scratch_size(max_input).map_or(0, |scratch| {
+        std::mem::size_of::<FastContext>()
+            + encoder::page::ROOTS * std::mem::size_of::<u16>()
+            + max_input.next_power_of_two() * std::mem::size_of::<u16>()
+            + scratch
+    })
+}
+
+/// # Safety
+/// Storage is caller-owned writable memory. Non-null options and out_ctx
+/// are aligned and valid for their declared C types. Storage, options and
+/// out_ctx do not overlap. Keep initialized storage at a stable address
+/// until the caller has finished using the context.
+#[no_mangle]
+pub unsafe extern "C" fn vv_fast_context_init(
+    storage: *mut std::ffi::c_void,
+    storage_cap: usize,
+    max_input: usize,
+    options: *const COptions,
+    out_ctx: *mut *mut FastContext,
+) -> c_int {
+    if out_ctx.is_null() {
+        return PARAM as c_int;
+    }
+    // SAFETY: out_ctx points to writable pointer storage.
+    unsafe { out_ctx.write(ptr::null_mut()) };
+    let required = vv_fast_context_size(max_input);
+    if required == 0
+        || storage.is_null()
+        || options.is_null()
+        || storage as usize % vv_fast_context_alignment() != 0
+    {
+        return PARAM as c_int;
+    }
+    // SAFETY: options points to initialized caller-provided C options.
+    let options = match unsafe { &*options }.convert() {
+        Ok(options) if options.mode == Mode::Fast && options.filter == Filter::None => options,
+        _ => return PARAM as c_int,
+    };
+    if storage_cap < required {
+        return OVERFLOW as c_int;
+    }
+    let ctx = storage.cast::<FastContext>();
+    // SAFETY: validated size and alignment cover the metadata, roots,
+    // chain and frame scratch. Initialize all bytes before creating Rust
+    // references to storage supplied by malloc. No references have escaped.
+    unsafe {
+        ptr::write_bytes(storage.cast::<u8>(), 0, required);
+        ctx.write(FastContext {
+            options,
+            max_input,
+            next_base: 0,
+        });
+        out_ctx.write(ctx);
+    }
+    0
+}
+
+/// # Safety
+/// ctx is an exclusive, initialized context from vv_fast_context_init and
+/// remains at its original address. The source, destination and complete
+/// context storage are valid for the declared lengths and do not overlap.
+/// The destination may contain uninitialized bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vv_fast_context_compress(
+    ctx: *mut FastContext,
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+) -> i64 {
+    if ctx.is_null() || dst.is_null() || (src.is_null() && src_len != 0) {
+        return PARAM;
+    }
+    // SAFETY: the caller supplies an exclusive initialized context.
+    let metadata = unsafe { &mut *ctx };
+    if src_len > metadata.max_input {
+        return PARAM;
+    }
+    if dst_cap < encoder::compress_bound(src_len).expect("page bound") {
+        return OVERFLOW;
+    }
+    let chain_slots = metadata.max_input.next_power_of_two();
+    let scratch_len = encoder::page::scratch_size(metadata.max_input).expect("initialized page");
+    // SAFETY: initialization reserved these disjoint, correctly aligned
+    // sections and initialized every byte. They lie after the metadata,
+    // so borrowing them does not alias the metadata reference.
+    let (roots, chain, scratch) = unsafe {
+        let roots = ctx
+            .cast::<u8>()
+            .add(std::mem::size_of::<FastContext>())
+            .cast::<u16>();
+        let chain = roots.add(encoder::page::ROOTS);
+        let scratch = chain.add(chain_slots).cast::<u8>();
+        (
+            slice::from_raw_parts_mut(roots, encoder::page::ROOTS),
+            slice::from_raw_parts_mut(chain, chain_slots),
+            slice::from_raw_parts_mut(scratch, scratch_len),
+        )
+    };
+    // SAFETY: a nonempty source is readable for src_len bytes and does
+    // not overlap the context or destination.
+    let source = unsafe { input(src, src_len) };
+    let result = encoder::page::compress(
+        source,
+        scratch,
+        roots,
+        chain,
+        &mut metadata.next_base,
+        &metadata.options,
+    );
+    let code = match result {
+        Ok(written) => {
+            // SAFETY: the page bound fits dst_cap, and scratch is initialized
+            // independent storage. Copy only the encoded frame prefix.
+            unsafe { ptr::copy_nonoverlapping(scratch.as_ptr(), dst, written) };
+            written as i64
+        }
+        Err(err) => i64::from(err.c_code()),
+    };
+    scratch.fill(0);
+    std::hint::black_box(scratch);
+    code
+}

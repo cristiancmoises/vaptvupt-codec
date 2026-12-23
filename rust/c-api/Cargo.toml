@@ -1,0 +1,14 @@
+[package]
+name = "vaptvupt-c-api"
+version = "3.0.0-dev"
+edition = "2021"
+rust-version = "1.80"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+vaptvupt-decoder = { path = "../decoder" }
+vaptvupt-encoder = { path = "../encoder" }

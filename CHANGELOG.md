@@ -101,6 +101,25 @@ Fixed in the C encoder:
   independent, so callers can compress them in parallel. `make
   rust-encoder-parity` adds 25 streaming and multi-frame option sets and
   compares 6000 cases.
+- Add the Rust development CLI with compression, decompression, integrity
+  testing and benchmarking. `make rust-cli` builds it and
+  `make rust-cli-parity` compares its files, output and exit codes against
+  the C CLI. The Rust CLI uses sequential 4 MiB frames for `-T 0` or
+  `-T N` with `N > 1`, like the default C build. It sizes decompression
+  buffers from block headers, including streams with no content-size hint.
+- Add an experimental static Rust library for the one-shot C ABI,
+  including sequential multi-frame encoding, frame metadata and
+  `vvz_*`. The C compatibility gate links real C callers against Rust,
+  compares encoded frames byte for byte and checks exact output buffers.
+- Extend the Rust C adapter with the streaming create, reset, chunk and
+  destroy APIs. The stream parity gate compares encoded bytes, return
+  codes and per-call counters against C, including failed resets,
+  permanent errors and BCJ inversion after a separately delivered footer.
+- Add caller-owned, allocation-free FAST contexts to the Rust C adapter.
+  The shared greedy parser accepts borrowed 16-bit page tables, and frame
+  construction reuses the context scratch. The existing C workspace tests
+  compare 5316 frames against C with allocation interception and failure
+  injection, canaries, epoch rollover and scratch-clearing checks.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

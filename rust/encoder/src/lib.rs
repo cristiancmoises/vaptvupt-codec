@@ -41,6 +41,7 @@ extern crate alloc;
 pub mod entropy;
 mod lz;
 mod optimal;
+pub mod page;
 mod stream;
 
 pub use stream::StreamEncoder;

@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use crate::{zeroed, Error};
 
-const HASH_BITS: u32 = 18;
+pub(crate) const HASH_BITS: u32 = 18;
 const HASH4_BITS: u32 = 16;
 const HASH3_BITS: u32 = 14;
 const MAX_MATCH: usize = 65535;
@@ -209,13 +209,8 @@ impl Matcher {
     /// else with format v2 the first whose next 3 bytes do. Returns the
     /// length and the rep index.
     fn rep_match(&self, data: &[u8], pos: usize, end: usize) -> Option<(usize, usize)> {
-        let here = read32(data, pos);
-        for (i, &d) in self.rep.iter().enumerate() {
-            let d = d as usize;
-            if d != 0 && pos >= d && read32(data, pos - d) == here {
-                let max = (end - pos).min(self.max_match);
-                return Some((4 + extend(data, pos + 4, pos - d + 4, max - 4), i));
-            }
+        if let Some(found) = rep_match4(data, pos, end, &self.rep, self.max_match) {
+            return Some(found);
         }
         if self.side3().is_some() && pos + 3 <= end {
             for (i, &d) in self.rep.iter().enumerate() {
@@ -325,23 +320,61 @@ impl Matcher {
         best
     }
 
+    pub(crate) fn update_rep(&mut self, offset: u32) {
+        if offset != self.rep[0] {
+            self.rep = [offset, self.rep[0], self.rep[1]];
+        }
+    }
+}
+
+pub(crate) fn rep_match4(
+    data: &[u8],
+    pos: usize,
+    end: usize,
+    reps: &[u32; 3],
+    max_match: usize,
+) -> Option<(usize, usize)> {
+    let here = read32(data, pos);
+    for (i, &d) in reps.iter().enumerate() {
+        let d = d as usize;
+        if d != 0 && pos >= d && read32(data, pos - d) == here {
+            let max = (end - pos).min(max_match);
+            return Some((4 + extend(data, pos + 4, pos - d + 4, max - 4), i));
+        }
+    }
+    None
+}
+
+/// Operations used by the shared greedy/lazy parser. The page backend
+/// borrows 16-bit caller storage, while Matcher owns full-width tables.
+pub(crate) trait MatchFinder {
+    fn config(&self) -> &Config;
+    fn reps(&self) -> &[u32; 3];
+    fn max_match(&self) -> usize;
+    fn candidate(&self, data: &[u8], pos: usize, end: usize) -> i32;
+    fn previous(&self, pos: usize) -> i32;
+    fn insert(&mut self, data: &[u8], pos: usize, end: usize);
+    fn update_rep(&mut self, offset: u32);
+    fn rep_match(&self, data: &[u8], pos: usize, end: usize) -> Option<(usize, usize)>;
+    fn chain_match(&self, data: &[u8], pos: usize, end: usize) -> (usize, usize);
+
     /// `single_probe_match`: the first strictly longest match within
     /// `depth` chain steps, stopping early at 256 bytes.
     fn single_probe(&self, data: &[u8], pos: usize, end: usize) -> (usize, usize) {
         if pos + 4 > end {
             return (0, 0);
         }
-        let limit = (pos as i64 - ((1i64 << self.cfg.window_log) - 1)).max(0);
+        let limit = (pos as i64 - ((1i64 << self.config().window_log) - 1)).max(0);
         let here = read32(data, pos);
-        let mut candidate = i64::from(self.table[hash(data, pos, end)]);
+        let mut candidate = i64::from(self.candidate(data, pos, end));
         let mut best = (0, 0);
-        let mut depth = self.cfg.depth;
+        let mut depth = self.config().depth;
         while candidate >= limit && candidate < pos as i64 && depth > 0 {
             depth -= 1;
             let c = candidate as usize;
-            let next = self.chain[c & self.mask];
+            let next = self.previous(c);
             if read32(data, c) == here {
-                let max = (end - pos).min(self.max_match);
+                let max = (end - pos).min(self.max_match());
                 let len = 4 + extend(data, pos + 4, c + 4, max - 4);
                 if len > best.0 {
                     best = (len, pos - c);
@@ -354,11 +387,35 @@ impl Matcher {
         }
         best
     }
+}
 
-    pub(crate) fn update_rep(&mut self, offset: u32) {
-        if offset != self.rep[0] {
-            self.rep = [offset, self.rep[0], self.rep[1]];
-        }
+impl MatchFinder for Matcher {
+    fn config(&self) -> &Config {
+        &self.cfg
+    }
+    fn reps(&self) -> &[u32; 3] {
+        &self.rep
+    }
+    fn max_match(&self) -> usize {
+        self.max_match
+    }
+    fn candidate(&self, data: &[u8], pos: usize, end: usize) -> i32 {
+        self.table[hash(data, pos, end)]
+    }
+    fn previous(&self, pos: usize) -> i32 {
+        self.chain[pos & self.mask]
+    }
+    fn insert(&mut self, data: &[u8], pos: usize, end: usize) {
+        Matcher::insert(self, data, pos, end);
+    }
+    fn update_rep(&mut self, offset: u32) {
+        Matcher::update_rep(self, offset);
+    }
+    fn rep_match(&self, data: &[u8], pos: usize, end: usize) -> Option<(usize, usize)> {
+        Matcher::rep_match(self, data, pos, end)
+    }
+    fn chain_match(&self, data: &[u8], pos: usize, end: usize) -> (usize, usize) {
+        Matcher::chain_match(self, data, pos, end)
     }
 }
 
@@ -418,17 +475,17 @@ pub(crate) enum Parse {
 /// `compress_block`: tokens for `data[start..start + len]` in `out`, or
 /// `None` when the block should be stored raw (early bail, or `out` too
 /// small by C's conservative size estimate).
-pub(crate) fn compress_block(
+pub(crate) fn compress_block<M: MatchFinder>(
     data: &[u8],
     start: usize,
     len: usize,
     out: &mut [u8],
-    m: &mut Matcher,
+    m: &mut M,
     parse: Parse,
     min_match: usize,
 ) -> Option<usize> {
     let end = start + len;
-    let offset_bytes = if m.cfg.window_log > 16 { 3 } else { 2 };
+    let offset_bytes = if m.config().window_log > 16 { 3 } else { 2 };
     let (mut pos, mut lit) = (start, start);
     let mut op = 0;
     let (mut failures, mut matches) = (0u32, 0u32);
@@ -437,15 +494,15 @@ pub(crate) fn compress_block(
         // (length, offset, rep index)
         let mut found: (usize, usize, Option<usize>) = (0, 0, None);
         let mut inserted = false;
-        if !m.cfg.no_rep {
+        if !m.config().no_rep {
             if let Some((rl, i)) = m.rep_match(data, pos, end) {
                 if rl >= min_match {
-                    found = (rl, m.rep[i] as usize, Some(i));
+                    found = (rl, m.reps()[i] as usize, Some(i));
                 }
             }
         }
         if found.0 < 8 {
-            let (cl, co) = if m.cfg.single_probe {
+            let (cl, co) = if m.config().single_probe {
                 m.single_probe(data, pos, end)
             } else {
                 m.chain_match(data, pos, end)
@@ -466,14 +523,14 @@ pub(crate) fn compress_block(
             m.insert(data, pos, end);
             inserted = true;
             let (mut nlen, mut noff) = m.chain_match(data, pos + 1, end);
-            let next_rep = if m.cfg.no_rep {
+            let next_rep = if m.config().no_rep {
                 None
             } else {
                 m.rep_match(data, pos + 1, end)
             };
             if let Some((rl, i)) = next_rep {
                 if rl > nlen {
-                    (nlen, noff) = (rl, m.rep[i] as usize);
+                    (nlen, noff) = (rl, m.reps()[i] as usize);
                 }
             }
             if nlen >= min_match {
@@ -527,7 +584,7 @@ pub(crate) fn compress_block(
         } else {
             m.insert(data, pos, end);
             // lz4-style acceleration over unmatchable input.
-            let mut step = 1 + (failures.wrapping_mul(m.cfg.accel) >> 6);
+            let mut step = 1 + (failures.wrapping_mul(m.config().accel) >> 6);
             if lazy_cost.is_some() {
                 step = step.min(8);
             }
@@ -543,7 +600,7 @@ pub(crate) fn compress_block(
         }
     }
 
-    if m.cfg.page && matches == 0 {
+    if m.config().page && matches == 0 {
         return None;
     }
     let ll = end - lit;

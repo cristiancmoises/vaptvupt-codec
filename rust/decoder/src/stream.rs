@@ -12,8 +12,8 @@
 use alloc::vec::Vec;
 
 use crate::{
-    block_header, body_len, check_footer, decode_block, finish, parse_header, xxh64, Error, Window,
-    FOOTER_LEN, HEADER_LEN,
+    block_header, body_len, check_footer, decode_block, finish, parse_header, xxh64, Error, Output,
+    Window, FOOTER_LEN, HEADER_LEN,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +34,13 @@ pub struct Progress {
     pub written: usize,
     /// The frame ended and was verified; later calls take no input.
     pub finished: bool,
+}
+
+/// A streaming failure and the input accepted before it occurred.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamError {
+    pub error: Error,
+    pub consumed: usize,
 }
 
 /// Streaming decoder for a single frame.
@@ -105,33 +112,66 @@ impl StreamDecoder {
     /// [`reset`](Self::reset). Once the frame has finished, further input is
     /// ignored and not consumed.
     pub fn decompress_chunk(&mut self, src: &[u8], dst: &mut [u8]) -> Result<Progress, Error> {
+        let identity = dst.as_ptr() as usize;
+        self.decode_into(src, &mut Output::Fixed(dst), identity)
+            .map_err(|failure| failure.error)
+    }
+
+    /// Decode into initialized storage that grows as complete blocks arrive.
+    ///
+    /// `limit` is the destination's current output capacity. Preserve the
+    /// vector's contents between calls and use the same `identity` token
+    /// for a frame. An FFI adapter can use the external destination address
+    /// as that token while keeping the vector in Rust-owned memory.
+    ///
+    /// Errors include the input accepted before the failure, as required by
+    /// the C streaming API. The vector may contain partial output on error.
+    pub fn decompress_chunk_grow(
+        &mut self,
+        src: &[u8],
+        dst: &mut Vec<u8>,
+        limit: usize,
+        identity: usize,
+    ) -> Result<Progress, StreamError> {
+        self.decode_into(src, &mut Output::Growing(dst, limit), identity)
+    }
+
+    fn decode_into(
+        &mut self,
+        src: &[u8],
+        dst: &mut Output<'_>,
+        identity: usize,
+    ) -> Result<Progress, StreamError> {
+        let failure = |error| StreamError { error, consumed: 0 };
         match self.stage {
-            Stage::Failed => return Err(Error::Corrupt),
+            Stage::Failed => return Err(failure(Error::Corrupt)),
             Stage::Done => return Ok(self.progress(0)),
             _ => {}
         }
-        let addr = dst.as_ptr() as usize;
-        if self.dst_addr.is_some_and(|a| a != addr) {
-            return Err(Error::Param);
+        if self.dst_addr.is_some_and(|a| a != identity) {
+            return Err(failure(Error::Param));
         }
-        if self.written > dst.len() {
-            return Err(Error::Overflow);
+        if self.written > dst.limit() {
+            return Err(failure(Error::Overflow));
         }
         if self.pending.try_reserve(src.len()).is_err() {
             self.stage = Stage::Failed;
-            return Err(Error::OutOfMemory);
+            return Err(failure(Error::OutOfMemory));
         }
         self.pending.extend_from_slice(src);
-        self.dst_addr = Some(addr);
+        self.dst_addr = Some(identity);
 
         let mut used = 0;
         let result = self.run(dst, &mut used);
         self.pending.drain(..used);
         match result {
             Ok(()) => Ok(self.progress(src.len())),
-            Err(err) => {
+            Err(error) => {
                 self.stage = Stage::Failed;
-                Err(err)
+                Err(StreamError {
+                    error,
+                    consumed: src.len(),
+                })
             }
         }
     }
@@ -146,7 +186,7 @@ impl StreamDecoder {
 
     /// Decode as far as the buffered input allows, advancing `used` past
     /// every complete header, block and footer.
-    fn run(&mut self, dst: &mut [u8], used: &mut usize) -> Result<(), Error> {
+    fn run(&mut self, dst: &mut Output<'_>, used: &mut usize) -> Result<(), Error> {
         loop {
             let input = &self.pending[*used..];
             match self.stage {
@@ -162,15 +202,16 @@ impl StreamDecoder {
                     let Some(head) = input.get(..4) else {
                         return Ok(());
                     };
-                    let (packed, size) = block_header(head, dst.len() - self.written)?;
+                    let (packed, size) = block_header(head, dst.limit() - self.written)?;
                     let Some(len) = body_len(packed, size, &input[4..]) else {
                         return Ok(());
                     };
                     let Some(body) = input[4..].get(..len) else {
                         return Ok(());
                     };
-                    decode_block(packed, size, body, dst, 0, self.written, self.window)?;
-                    let block = &dst[self.written..self.written + size];
+                    let output = dst.prefix(self.written + size)?;
+                    decode_block(packed, size, body, output, 0, self.written, self.window)?;
+                    let block = &output[self.written..];
                     if self.flags & 1 != 0 {
                         self.checksum.update(block);
                     }
@@ -180,7 +221,7 @@ impl StreamDecoder {
                         if self.flags & 1 != 0 {
                             self.stage = Stage::Footer;
                         } else {
-                            self.complete(dst);
+                            self.complete(dst)?;
                         }
                     }
                 }
@@ -190,16 +231,17 @@ impl StreamDecoder {
                     };
                     check_footer(footer, Some(self.checksum.digest()))?;
                     *used += FOOTER_LEN;
-                    self.complete(dst);
+                    self.complete(dst)?;
                 }
                 Stage::Done | Stage::Failed => return Ok(()),
             }
         }
     }
 
-    fn complete(&mut self, dst: &mut [u8]) {
-        finish(&mut dst[..self.written], self.flags);
+    fn complete(&mut self, dst: &mut Output<'_>) -> Result<(), Error> {
+        finish(dst.prefix(self.written)?, self.flags);
         self.stage = Stage::Done;
+        Ok(())
     }
 }
 
