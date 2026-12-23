@@ -42,13 +42,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Build (CC=${{ matrix.cc }}, -Werror default)
-        run: make
+        run: make vaptvupt-c
       - name: Run tests
-        run: make test
+        run: make test-c
       - name: Build perf target (march=native)
         run: make clean && make perf
       - name: Run tests against perf binary
-        run: make test
+        run: make test-c
 
   # ─── Sanitizers: ASan + UBSan ───────────────────────────────────────
   sanitizers:
@@ -66,14 +66,14 @@ jobs:
           LDFLAGS: "-fsanitize=address,undefined"
         # Pass the flags explicitly so the sanitizer configuration is visible
         # in the build invocation as well as the environment.
-        run: make CC=clang CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS"
+        run: make CC=clang CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" vaptvupt-c
       - name: Run tests under sanitizers
         env:
           CFLAGS: "-Wall -Wextra -Werror -Wno-unused-parameter -O1 -g -std=c11 -Iinclude -D_POSIX_C_SOURCE=199309L -fsanitize=address,undefined -fno-omit-frame-pointer"
           LDFLAGS: "-fsanitize=address,undefined"
           UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
           ASAN_OPTIONS: "halt_on_error=1:strict_string_checks=1:detect_stack_use_after_return=1"
-        run: make CC=clang CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" test
+        run: make CC=clang CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" test-c
 
   # ─── Wire-format regression gate ────────────────────────────────────
   # The compressed output for the Silesia fixtures is checked against
@@ -90,7 +90,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Build
-        run: make
+        run: make vaptvupt-c
       - name: Download Silesia fixtures
         run: |
           mkdir -p /tmp/silesia
@@ -144,7 +144,7 @@ jobs:
           for f in dickens xml sao x-ray; do
             [ -f /tmp/silesia/$f ] || continue
             for m in fast balanced extreme; do
-              ./vaptvupt -c -m $m -o /tmp/out.vv /tmp/silesia/$f >/dev/null
+              ./vaptvupt-c -c -m $m -o /tmp/out.vv /tmp/silesia/$f >/dev/null
               sz=$(stat -c %s /tmp/out.vv)
               key="${f}-${m}"
               expected=${EXPECTED[$key]}

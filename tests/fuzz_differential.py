@@ -47,7 +47,7 @@ sys.path.insert(0, os.path.join(VV_ROOT, 'reference'))
 import vv_decoder  # noqa: E402
 import vv_encoder  # noqa: E402
 
-VV_BINARY = os.path.join(VV_ROOT, 'vaptvupt')
+VV_BINARY = os.environ.get('VV_BIN', os.path.join(VV_ROOT, 'vaptvupt'))
 
 
 # ─────────────────────────────────────────────────────────────────

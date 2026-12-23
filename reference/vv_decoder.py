@@ -665,6 +665,8 @@ def self_test():
         '../vaptvupt',
         '/home/claude/vv/vaptvupt',
     ]
+    if os.environ.get('VV_BIN'):
+        candidates.insert(0, os.environ['VV_BIN'])
     binary = None
     for c in candidates:
         if os.path.isfile(c) and os.access(c, os.X_OK):

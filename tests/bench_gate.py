@@ -47,7 +47,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VV_ROOT = os.path.dirname(HERE)
-VV_BINARY = os.path.join(VV_ROOT, 'vaptvupt')
+VV_BINARY = os.environ.get('VV_BIN', os.path.join(VV_ROOT, 'vaptvupt'))
 BASELINE_PATH = os.path.join(HERE, 'bench_baseline.json')
 
 

@@ -66,7 +66,11 @@ endif
 CORE_SRC = src/vv_encoder.c src/vv_decoder.c src/vv_simd.c src/vv_xxh64.c src/vv_huffman.c src/vv_ans.c src/vv_bcj.c src/vaptvupt_api.c
 CORE_HEADERS = $(wildcard include/*.h)
 SOURCES  = src/main.c $(CORE_SRC)
+# The default CLI is built from the Rust crates; the C CLI is the oracle.
 TARGET   = vaptvupt
+C_TARGET = vaptvupt-c
+.DEFAULT_GOAL := all
+RUST_SOURCES = $(wildcard rust/*/src/*.rs rust/*/Cargo.toml)
 
 TEST1_SRC = tests/test_roundtrip.c $(CORE_SRC)
 TEST1_BIN = test_roundtrip
@@ -152,10 +156,10 @@ endif
 
 # A public-header change (including the release version) must rebuild every
 # consumer even when none of its .c files changed.
-$(TARGET) $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN): $(CORE_HEADERS)
+$(C_TARGET) $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN): $(CORE_HEADERS)
 $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN): $(CORE_HEADERS)
 
-.PHONY: all clean test python-test fuzz fuzz-libfuzzer test-fuzz fuzz-clean bench-update speed-update speed-baseline speed-profile run_roundtrip run_huffman bench check-debug perf pgo
+.PHONY: all clean test test-c rust-test python-test fuzz fuzz-libfuzzer test-fuzz fuzz-clean bench-update speed-update speed-baseline speed-profile run_roundtrip run_huffman bench check-debug perf pgo
 
 all: $(TARGET)
 
@@ -167,12 +171,12 @@ rust-tokens-test:
 	$(RUSTC) --edition=2021 -D warnings -C opt-level=3 --test rust/plain-tokens/src/lib.rs -o "$(RUST_BUILD)/test_tokens_opt"
 	"$(RUST_BUILD)/test_tokens_opt"
 
-rust-token-parity: $(TARGET)
+rust-token-parity: $(C_TARGET)
 	@test -n "$(BASELINE_CODEC)" || { echo "Set BASELINE_CODEC to the trusted 2.65.13 CLI path" >&2; exit 1; }
 	@mkdir -p "$(RUST_BUILD)"
 	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_plain_tokens --crate-type rlib rust/plain-tokens/src/lib.rs -o "$(RUST_BUILD)/libvaptvupt_plain_tokens.rlib"
 	$(RUSTC) --edition=2021 -D warnings -O tests/rust_token_compat.rs --extern "vaptvupt_plain_tokens=$(RUST_BUILD)/libvaptvupt_plain_tokens.rlib" -o "$(RUST_BUILD)/check_token_fixture"
-	python3 tests/version_parity.py "$(BASELINE_CODEC)" ./$(TARGET) --rust-tokens "$(RUST_BUILD)/check_token_fixture"
+	python3 tests/version_parity.py "$(BASELINE_CODEC)" ./$(C_TARGET) --rust-tokens "$(RUST_BUILD)/check_token_fixture"
 
 rust-checksum-test:
 	CC="$(CC)" RUSTC="$(RUSTC)" python3 tests/rust_xxh64_parity.py
@@ -204,15 +208,15 @@ rust-codec-libs:
 rust-cli: rust-codec-libs
 	CARGO_PKG_VERSION="$$(sed -n 's/^version = "\(.*\)"/\1/p' rust/cli/Cargo.toml)" $(RUSTC) --edition=2021 -D warnings -O rust/cli/src/main.rs $(RUST_ENCODER_EXTERNS) --extern "vaptvupt_encoder=$(RUST_BUILD)/libvaptvupt_encoder.rlib" -o "$(RUST_BUILD)/vaptvupt-rust"
 
-rust-cli-parity: rust-cli $(TARGET)
-	python3 tests/rust_cli_parity.py "./$(TARGET)" "$(RUST_BUILD)/vaptvupt-rust"
+rust-cli-parity: rust-cli $(C_TARGET)
+	python3 tests/rust_cli_parity.py "./$(C_TARGET)" "$(RUST_BUILD)/vaptvupt-rust"
 	VV_BIN="$(RUST_BUILD)/vaptvupt-rust" python3 tests/cli_contract.py
 
 # Development archive for the existing one-shot C declarations.
 rust-c-api: rust-codec-libs
 	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_c_api --crate-type staticlib rust/c-api/src/lib.rs $(RUST_ENCODER_EXTERNS) --extern "vaptvupt_encoder=$(RUST_BUILD)/libvaptvupt_encoder.rlib" -o "$(RUST_BUILD)/libvaptvupt_c_api.a"
 
-rust-c-api-parity: rust-c-api $(TARGET)
+rust-c-api-parity: rust-c-api $(C_TARGET)
 	python3 tests/rust_c_api_symbols.py "$(RUST_BUILD)/libvaptvupt_c_api.a"
 	CC="$(CC)" RUSTC="$(RUSTC)" SIMD="$(SIMD)" RUST_C_API_ARCHIVE="$(abspath $(RUST_BUILD)/libvaptvupt_c_api.a)" python3 tests/rust_entropy_parity.py
 	$(CC) $(CFLAGS) $(SIMD_FLAGS) tests/rust_c_api.c $(CORE_SRC) $(LDFLAGS) -o "$(RUST_BUILD)/c-api-oracle"
@@ -225,7 +229,7 @@ rust-c-api-parity: rust-c-api $(TARGET)
 	$(CC) $(CFLAGS) tests/test_edge_cases.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-edge"
 	"$(RUST_BUILD)/c-api-edge"
 	$(CC) $(CFLAGS) src/main.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-cli"
-	python3 tests/rust_cli_parity.py "./$(TARGET)" "$(RUST_BUILD)/c-api-cli" --c-frontend
+	python3 tests/rust_cli_parity.py "./$(C_TARGET)" "$(RUST_BUILD)/c-api-cli" --c-frontend
 	VV_BIN="$(RUST_BUILD)/c-api-cli" python3 tests/cli_contract.py
 	$(CC) $(CFLAGS) tests/test_xxh64.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-xxh64"
 	"$(RUST_BUILD)/c-api-xxh64"
@@ -289,8 +293,8 @@ rust-entropy-parity:
 	CC="$(CC)" RUSTC="$(RUSTC)" SIMD="$(SIMD)" python3 tests/rust_entropy_parity.py
 
 # Compare the Rust frame decoder with vv_decompress_flags on frames from ./$(TARGET).
-rust-decoder-parity: $(TARGET)
-	CC="$(CC)" RUSTC="$(RUSTC)" SIMD="$(SIMD)" VV_BIN=./$(TARGET) python3 tests/rust_decoder_parity.py
+rust-decoder-parity: $(C_TARGET)
+	CC="$(CC)" RUSTC="$(RUSTC)" SIMD="$(SIMD)" VV_BIN=./$(C_TARGET) python3 tests/rust_decoder_parity.py
 
 bench-rust-checksum:
 	@mkdir -p "$(RUST_BUILD)"
@@ -338,16 +342,20 @@ check-debug:
 	fi
 	@echo "check-debug: no debug calls in core sources ✓"
 
-$(TARGET): $(SOURCES)
+$(C_TARGET): $(SOURCES)
 	@# Sprint 121: ensure build_obj/ exists (fresh-extract from tarball
 	@# may not have it). Idempotent.
 	@mkdir -p build_obj
 	@# Compile AVX2-using files (vv_simd.c, vv_decoder.c) with SIMD_FLAGS
 	$(CC) $(CFLAGS) -c src/vv_simd.c $(SIMD_FLAGS) -o build_obj/vv_simd.o
 	$(CC) $(CFLAGS) -c src/vv_decoder.c $(SIMD_FLAGS) -o build_obj/vv_decoder.o
-	$(CC) $(CFLAGS) $(filter-out src/vv_simd.c src/vv_decoder.c, $(SOURCES)) build_obj/vv_simd.o build_obj/vv_decoder.o $(LDFLAGS) -o $(TARGET)
+	$(CC) $(CFLAGS) $(filter-out src/vv_simd.c src/vv_decoder.c, $(SOURCES)) build_obj/vv_simd.o build_obj/vv_decoder.o $(LDFLAGS) -o $(C_TARGET)
 	@rm -f build_obj/vv_simd.o build_obj/vv_decoder.o
-	@echo "Build complete: ./$(TARGET)"
+	@echo "Build complete: ./$(C_TARGET) (C reference)"
+
+$(TARGET): $(RUST_SOURCES)
+	$(MAKE) rust-cli
+	cp "$(RUST_BUILD)/vaptvupt-rust" $(TARGET)
 
 $(TEST1_BIN): $(TEST1_SRC)
 	@mkdir -p build_obj
@@ -517,7 +525,7 @@ $(TEST26_BIN): $(TEST26_SRC)
 	$(CC) $(CFLAGS) $(filter-out src/vv_simd.c src/vv_decoder.c, $(TEST26_SRC)) build_obj/vv_simd_t26.o build_obj/vv_decoder_t26.o $(LDFLAGS) -o $(TEST26_BIN)
 	@rm -f build_obj/vv_simd_t26.o build_obj/vv_decoder_t26.o
 
-test: $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN) $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN) $(TARGET)
+test-c: $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN) $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN) $(C_TARGET)
 	./$(TEST1_BIN)
 	./$(TEST2_BIN)
 	./$(TEST3_BIN)
@@ -551,8 +559,8 @@ ifeq ($(shell uname -s),Linux)
 endif
 	@echo ""
 	@echo "OOM-robustness sweep (no crash on any single allocation failure):"
-	@VV_BIN=./$(TARGET) CC="$(CC)" sh tests/oom_sweep.sh
-	@set -e; if command -v python3 >/dev/null 2>&1 ; then \
+	@VV_BIN=./$(C_TARGET) CC="$(CC)" sh tests/oom_sweep.sh
+	@set -e; export VV_BIN=./$(C_TARGET); if command -v python3 >/dev/null 2>&1 ; then \
 		echo "" ; \
 		echo "Python reference decoder self-test (validates FORMAT.md decode side):" ; \
 		python3 reference/vv_decoder.py --self-test ; \
@@ -580,11 +588,11 @@ endif
 		python3 tests/speed_gate.py || echo "  (speed gate is informational; not failing the build)" ; \
 		echo "" ; \
 		echo "Competitive harness self-test (bench/competitive.py):" ; \
-		python3 bench/competitive.py --vv ./$(TARGET) --self-test ; \
+		python3 bench/competitive.py --vv ./$(C_TARGET) --self-test ; \
 		echo "" ; \
 		echo "CLI window flag test (-w roundtrip + validation):" ; \
-		VV_BIN=./$(TARGET) python3 tests/cli_window.py ; \
-		VV_BIN=./$(TARGET) python3 tests/cli_contract.py ; \
+		python3 tests/cli_window.py ; \
+		python3 tests/cli_contract.py ; \
 		if command -v node >/dev/null 2>&1 ; then \
 			echo "" ; \
 			echo "JavaScript reference decoder self-test:" ; \
@@ -597,6 +605,15 @@ endif
 	else \
 		echo "Skipping python tests (no python3)" ; \
 	fi
+
+# Rust product: unit tests, C ABI parity, C programs on the Rust archive,
+# and CLI-level checks against ./$(TARGET).
+rust-test: $(TARGET) $(C_TARGET) rust-decoder-test rust-encoder-test rust-cli-parity rust-c-api-parity rust-stream-c-api-parity rust-fast-c-api-parity rust-c-suite
+	@set -e; export VV_BIN=./$(TARGET); python3 tests/cli_window.py; python3 tests/cli_contract.py; \
+		python3 reference/vv_decoder.py --self-test; python3 tests/corpus_negative.py; \
+		python3 tests/fuzz_differential.py --iters 1000 --seed 42; python3 tests/bench_gate.py
+
+test: test-c rust-test
 
 # Run only the Python self-tests (decoder + encoder + ANS + corpus + fuzz + bench gate)
 python-test: $(TARGET)
@@ -733,9 +750,9 @@ run_huffman: $(TEST2_BIN)
 # builds, use plain `make`.
 perf:
 	@$(MAKE) clean
-	@$(MAKE) CFLAGS="-Wall -Wextra -Wno-unused-parameter -O3 -flto -march=native -std=c11 -Iinclude -D_POSIX_C_SOURCE=199309L" LDFLAGS="-flto"
+	@$(MAKE) CFLAGS="-Wall -Wextra -Wno-unused-parameter -O3 -flto -march=native -std=c11 -Iinclude -D_POSIX_C_SOURCE=199309L" LDFLAGS="-flto" $(C_TARGET)
 	@echo ""
-	@echo "Built ./vaptvupt with -O3 -flto -march=native (non-portable)."
+	@echo "Built ./vaptvupt-c with -O3 -flto -march=native (non-portable)."
 	@echo "For portable builds, use plain make instead."
 	@echo ""
 	@echo "Encode speedup (Sprint 41 measurement, vs portable):"
@@ -771,22 +788,22 @@ pgo:
 	@rm -f $(PGO_DIR)/*.gcda
 	@echo "=== PGO stage 1: instrument ==="
 	@$(MAKE) clean
-	@$(MAKE) CFLAGS="-Wall -Wextra -Wno-unused-parameter -O3 -fprofile-generate=$(PGO_DIR) -std=c11 -Iinclude -D_POSIX_C_SOURCE=199309L" LDFLAGS="-fprofile-generate=$(PGO_DIR)"
+	@$(MAKE) CFLAGS="-Wall -Wextra -Wno-unused-parameter -O3 -fprofile-generate=$(PGO_DIR) -std=c11 -Iinclude -D_POSIX_C_SOURCE=199309L" LDFLAGS="-fprofile-generate=$(PGO_DIR)" $(C_TARGET)
 	@echo ""
 	@echo "=== PGO stage 2: train ==="
 	@for f in dickens xml sao x-ray; do \
 		test -f "$(PGO_TRAIN_DIR)/$$f" || continue; \
 		for mode in fast balanced; do \
-			./$(TARGET) -c -m $$mode -o /tmp/vv_pgo_train.vv $(PGO_TRAIN_DIR)/$$f >/dev/null 2>&1; \
-			./$(TARGET) -d -o /dev/null /tmp/vv_pgo_train.vv >/dev/null 2>&1; \
+			./$(C_TARGET) -c -m $$mode -o /tmp/vv_pgo_train.vv $(PGO_TRAIN_DIR)/$$f >/dev/null 2>&1; \
+			./$(C_TARGET) -d -o /dev/null /tmp/vv_pgo_train.vv >/dev/null 2>&1; \
 		done; \
 	done
 	@rm -f /tmp/vv_pgo_train.vv
 	@echo "=== PGO stage 3: rebuild with profile ==="
 	@$(MAKE) clean
-	@$(MAKE) CFLAGS="-Wall -Wextra -Wno-unused-parameter -O3 -flto -fprofile-use=$(PGO_DIR) -Wno-missing-profile -std=c11 -Iinclude -D_POSIX_C_SOURCE=199309L" LDFLAGS="-flto -fprofile-use=$(PGO_DIR) -Wno-missing-profile"
+	@$(MAKE) CFLAGS="-Wall -Wextra -Wno-unused-parameter -O3 -flto -fprofile-use=$(PGO_DIR) -Wno-missing-profile -std=c11 -Iinclude -D_POSIX_C_SOURCE=199309L" LDFLAGS="-flto -fprofile-use=$(PGO_DIR) -Wno-missing-profile" $(C_TARGET)
 	@echo ""
-	@echo "Built ./vaptvupt with PGO. Output byte-identical to default build."
+	@echo "Built ./vaptvupt-c with PGO. Output byte-identical to default build."
 	@echo "Measured gain vs default: +3-8% encode, +2-6% decode on Silesia."
 
 bench: $(TARGET)
@@ -804,7 +821,7 @@ clean:
 	rm -f test_compact_context
 	rm -f test_small_encoder_alloc
 	rm -f test_mt_failure
-	rm -f $(TARGET) $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN) $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN) *.vv *.zupt *.orig
+	rm -f $(TARGET) $(C_TARGET) $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN) $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN) *.vv *.zupt *.orig
 	rm -rf tests/corpus_bad
 
 amalg:

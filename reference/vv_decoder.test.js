@@ -18,6 +18,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const VV_BINARY_CANDIDATES = [
+    ...(process.env.VV_BIN ? [process.env.VV_BIN] : []),
     './vaptvupt',
     '../vaptvupt',
     path.join(__dirname, '..', 'vaptvupt'),

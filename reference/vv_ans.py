@@ -684,7 +684,8 @@ def _self_test():
     sys.path.insert(0, HERE)
     import vv_decoder
 
-    binary_candidates = ['./vaptvupt', '../vaptvupt', '/home/claude/vv/vaptvupt']
+    binary_candidates = ([os.environ['VV_BIN']] if os.environ.get('VV_BIN') else []) + \
+        ['./vaptvupt', '../vaptvupt', '/home/claude/vv/vaptvupt']
     binary = None
     for c in binary_candidates:
         if os.path.isfile(c) and os.access(c, os.X_OK):
