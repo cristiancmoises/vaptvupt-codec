@@ -12,3 +12,4 @@ crate-type = ["staticlib"]
 [dependencies]
 vaptvupt-decoder = { path = "../decoder" }
 vaptvupt-encoder = { path = "../encoder" }
+vaptvupt-xxh64 = { path = "../xxh64" }

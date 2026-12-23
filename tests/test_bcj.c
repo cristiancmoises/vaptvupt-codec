@@ -142,6 +142,32 @@ int main(void){
         ok(corrupt_decode(b,n,1),"arm64 corrupt-decode safe"); free(b);
     }
 
+    printf("  executable header detection\n");
+    {
+        uint8_t h[0x50];
+        memset(h,0,sizeof h); memcpy(h,"\x7f" "ELF",4); h[5]=1; h[18]=62;
+        ok(vv_bcj_detect(h,20)==VV_FILTER_X86,"ELF LE x86-64");
+        ok(vv_bcj_detect(h,19)==VV_FILTER_NONE,"truncated ELF");
+        h[5]=2; h[18]=0; h[19]=183;
+        ok(vv_bcj_detect(h,20)==VV_FILTER_ARM64,"ELF BE AArch64");
+        h[19]=40;
+        ok(vv_bcj_detect(h,20)==VV_FILTER_NONE,"ELF other machine");
+        memset(h,0,sizeof h); h[0]='M'; h[1]='Z'; h[0x3C]=0x40;
+        memcpy(h+0x40,"PE\0\0",4); h[0x44]=0x64; h[0x45]=0x86;
+        ok(vv_bcj_detect(h,sizeof h)==VV_FILTER_X86,"PE AMD64");
+        h[0x45]=0xAA;
+        ok(vv_bcj_detect(h,sizeof h)==VV_FILTER_ARM64,"PE ARM64");
+        ok(vv_bcj_detect(h,0x45)==VV_FILTER_NONE,"PE header past end");
+        h[0x3C]=0xFF; h[0x3D]=0xFF; h[0x3E]=0xFF; h[0x3F]=0xFF;
+        ok(vv_bcj_detect(h,sizeof h)==VV_FILTER_NONE,"PE offset overflow");
+        memset(h,0,sizeof h); memcpy(h,"\xcf\xfa\xed\xfe\x0c\x00\x00\x01",8);
+        ok(vv_bcj_detect(h,8)==VV_FILTER_ARM64,"Mach-O arm64");
+        h[4]=7; h[7]=0;
+        ok(vv_bcj_detect(h,8)==VV_FILTER_X86,"Mach-O i386");
+        ok(vv_bcj_detect((const uint8_t*)"plain text here",15)==VV_FILTER_NONE,"text");
+        ok(vv_bcj_detect(NULL,64)==VV_FILTER_NONE,"NULL");
+    }
+
     printf("Results: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail?1:0;
 }

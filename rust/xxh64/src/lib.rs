@@ -105,6 +105,23 @@ impl Xxh64 {
         }
     }
 
+    /// Rebuild a state from the lanes, partial stripe and total length
+    /// returned by [`Xxh64::parts`], as stored in `vv_xxh64_state_t`.
+    pub fn from_parts(seed: u64, lanes: [u64; 4], tail: [u8; 32], len: u64) -> Self {
+        Self {
+            seed,
+            lanes,
+            tail,
+            len,
+            has_stripe: len >= 32,
+        }
+    }
+
+    /// The lanes, partial stripe and total length, for [`Xxh64::from_parts`].
+    pub fn parts(&self) -> ([u64; 4], [u8; 32], u64) {
+        (self.lanes, self.tail, self.len)
+    }
+
     /// Append the next chunk. An empty slice leaves the state unchanged.
     pub fn update(&mut self, mut input: &[u8]) {
         let pending = (self.len % 32) as usize;

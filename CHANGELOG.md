@@ -120,6 +120,12 @@ Fixed in the C encoder:
   construction reuses the context scratch. The existing C workspace tests
   compare 5316 frames against C with allocation interception and failure
   injection, canaries, epoch rollover and scratch-clearing checks.
+- Export `vv_xxh64*`, `vv_bcj_x86`, `vv_bcj_arm64`, `vv_bcj_detect`,
+  `vv_copy_fast` and `vv_copy_match` from the Rust C adapter, so it now
+  defines every external function declared in `include/`.
+  `rust-c-api-parity` checks that coverage and runs the C XXH64, BCJ and
+  scalar copy tests against Rust. `test_bcj` gains executable-header
+  detection cases.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

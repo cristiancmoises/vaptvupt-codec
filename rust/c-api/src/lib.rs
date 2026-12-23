@@ -11,6 +11,7 @@ use std::slice;
 
 use vaptvupt_decoder as decoder;
 use vaptvupt_encoder::{self as encoder, Filter, Mode, Options};
+use vaptvupt_xxh64::{self as xxh64, Xxh64};
 
 const PARAM: i64 = -6;
 const OVERFLOW: i64 = -4;
@@ -747,4 +748,168 @@ pub unsafe extern "C" fn vv_fast_context_compress(
     scratch.fill(0);
     std::hint::black_box(scratch);
     code
+}
+
+/// Mirror of vv_xxh64_state_t. `buf_len` is always `total_len % 32`.
+#[repr(C)]
+pub struct CXxh64State {
+    lanes: [u64; 4],
+    total_len: u64,
+    seed: u64,
+    buf: [u8; 32],
+    buf_len: usize,
+}
+
+impl CXxh64State {
+    fn load(&self) -> Xxh64 {
+        Xxh64::from_parts(self.seed, self.lanes, self.buf, self.total_len)
+    }
+
+    fn store(&mut self, state: &Xxh64) {
+        let (lanes, buf, total_len) = state.parts();
+        self.lanes = lanes;
+        self.buf = buf;
+        self.total_len = total_len;
+        self.buf_len = (total_len % 32) as usize;
+    }
+}
+
+/// # Safety
+/// A nonzero len requires data readable for len bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vv_xxh64(data: *const std::ffi::c_void, len: usize, seed: u64) -> u64 {
+    if data.is_null() || len > MAX_SLICE {
+        return xxh64::hash(&[], seed);
+    }
+    // SAFETY: the caller supplies len readable bytes.
+    xxh64::hash(unsafe { input(data.cast(), len) }, seed)
+}
+
+/// # Safety
+/// A non-null s is aligned and writable for one vv_xxh64_state_t.
+#[no_mangle]
+pub unsafe extern "C" fn vv_xxh64_init(s: *mut CXxh64State, seed: u64) {
+    if s.is_null() {
+        return;
+    }
+    let mut state = CXxh64State {
+        lanes: [0; 4],
+        total_len: 0,
+        seed,
+        buf: [0; 32],
+        buf_len: 0,
+    };
+    state.store(&Xxh64::new(seed));
+    // SAFETY: s is valid for writes and may be uninitialized.
+    unsafe { s.write(state) };
+}
+
+/// # Safety
+/// A non-null s was initialized by vv_xxh64_init. A nonzero len requires
+/// data readable for len bytes that do not overlap s.
+#[no_mangle]
+pub unsafe extern "C" fn vv_xxh64_update(
+    s: *mut CXxh64State,
+    data: *const std::ffi::c_void,
+    len: usize,
+) {
+    if s.is_null() || (data.is_null() && len != 0) || len > MAX_SLICE {
+        return;
+    }
+    // SAFETY: s is an exclusive initialized state.
+    let s = unsafe { &mut *s };
+    let mut state = s.load();
+    // SAFETY: the caller supplies len readable bytes.
+    state.update(unsafe { input(data.cast(), len) });
+    s.store(&state);
+}
+
+/// # Safety
+/// A non-null s was initialized by vv_xxh64_init.
+#[no_mangle]
+pub unsafe extern "C" fn vv_xxh64_finalize(s: *const CXxh64State) -> u64 {
+    if s.is_null() {
+        return 0;
+    }
+    // SAFETY: s points to an initialized state.
+    unsafe { &*s }.load().digest()
+}
+
+// A nonempty buffer must be writable for size bytes. NULL or oversized
+// buffers are left untouched, matching the C filters' zero return.
+unsafe fn filter_buffer<'a>(data: *mut u8, size: usize) -> Option<&'a mut [u8]> {
+    if data.is_null() || size == 0 || size > MAX_SLICE {
+        return None;
+    }
+    // SAFETY: the caller supplies size writable bytes.
+    Some(unsafe { slice::from_raw_parts_mut(data, size) })
+}
+
+/// # Safety
+/// A nonzero size requires data writable for size bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vv_bcj_x86(data: *mut u8, size: usize, ip: u32, encoding: c_int) -> usize {
+    // SAFETY: forwarded caller contract.
+    unsafe { filter_buffer(data, size) }.map_or(0, |buf| decoder::bcj::x86(buf, ip, encoding != 0))
+}
+
+/// # Safety
+/// A nonzero size requires data writable for size bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vv_bcj_arm64(
+    data: *mut u8,
+    size: usize,
+    ip: u32,
+    encoding: c_int,
+) -> usize {
+    // SAFETY: forwarded caller contract.
+    unsafe { filter_buffer(data, size) }
+        .map_or(0, |buf| decoder::bcj::arm64(buf, ip, encoding != 0))
+}
+
+/// # Safety
+/// A nonzero size requires data readable for size bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vv_bcj_detect(data: *const u8, size: usize) -> c_int {
+    if data.is_null() || size > MAX_SLICE {
+        return 0;
+    }
+    // SAFETY: the caller supplies size readable bytes.
+    match encoder::detect_filter(unsafe { input(data, size) }) {
+        Filter::X86 => 1,
+        Filter::Arm64 => 2,
+        _ => 0,
+    }
+}
+
+/// # Safety
+/// dst is writable and src readable for n bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vv_copy_fast(dst: *mut u8, src: *const u8, n: usize) {
+    if n != 0 {
+        // SAFETY: caller contract; memmove tolerates any overlap.
+        unsafe { ptr::copy(src, dst, n) };
+    }
+}
+
+/// Copy an LZ match whose source starts offset bytes before dst. Bytes
+/// written earlier in the same call feed later ones when offset < length.
+///
+/// # Safety
+/// dst - offset through dst + length are valid, and dst is writable for
+/// length bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vv_copy_match(dst: *mut u8, offset: u32, length: usize) {
+    let offset = offset as usize;
+    // SAFETY: caller contract covers every address used below.
+    unsafe {
+        let src = dst.sub(offset);
+        if offset >= length {
+            ptr::copy_nonoverlapping(src, dst, length);
+        } else {
+            for i in 0..length {
+                dst.add(i).write(src.add(i).read());
+            }
+        }
+    }
 }

@@ -213,6 +213,7 @@ rust-c-api: rust-codec-libs
 	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_c_api --crate-type staticlib rust/c-api/src/lib.rs $(RUST_ENCODER_EXTERNS) --extern "vaptvupt_encoder=$(RUST_BUILD)/libvaptvupt_encoder.rlib" -o "$(RUST_BUILD)/libvaptvupt_c_api.a"
 
 rust-c-api-parity: rust-c-api $(TARGET)
+	python3 tests/rust_c_api_symbols.py "$(RUST_BUILD)/libvaptvupt_c_api.a"
 	$(CC) $(CFLAGS) $(SIMD_FLAGS) tests/rust_c_api.c $(CORE_SRC) $(LDFLAGS) -o "$(RUST_BUILD)/c-api-oracle"
 	$(CC) $(CFLAGS) tests/rust_c_api.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-check"
 	"$(RUST_BUILD)/c-api-oracle" > "$(RUST_BUILD)/c-api-c.frames"
@@ -225,6 +226,12 @@ rust-c-api-parity: rust-c-api $(TARGET)
 	$(CC) $(CFLAGS) src/main.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-cli"
 	python3 tests/rust_cli_parity.py "./$(TARGET)" "$(RUST_BUILD)/c-api-cli" --c-frontend
 	VV_BIN="$(RUST_BUILD)/c-api-cli" python3 tests/cli_contract.py
+	$(CC) $(CFLAGS) tests/test_xxh64.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-xxh64"
+	"$(RUST_BUILD)/c-api-xxh64"
+	$(CC) $(CFLAGS) tests/test_bcj.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-bcj"
+	"$(RUST_BUILD)/c-api-bcj"
+	$(CC) $(CFLAGS) -DVV_DISABLE_SIMD=1 tests/test_scalar.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-scalar"
+	"$(RUST_BUILD)/c-api-scalar"
 
 # Compare stream bytes and every C call's status and counters.
 rust-stream-c-api-parity: rust-c-api
@@ -235,7 +242,7 @@ rust-stream-c-api-parity: rust-c-api
 	cmp "$(RUST_BUILD)/c-stream-c.trace" "$(RUST_BUILD)/c-stream-rust.trace"
 	$(CC) $(CFLAGS) tests/test_roundtrip.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-stream-roundtrip"
 	"$(RUST_BUILD)/c-stream-roundtrip"
-	$(CC) $(CFLAGS) tests/test_decoder_bounds.c src/vv_xxh64.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-stream-bounds"
+	$(CC) $(CFLAGS) tests/test_decoder_bounds.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-stream-bounds"
 	"$(RUST_BUILD)/c-stream-bounds"
 
 # Reuse the caller-owned page tests with the Rust C ABI.
