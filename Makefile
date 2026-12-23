@@ -159,7 +159,7 @@ $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN): $(CORE_HEADERS)
 
 all: $(TARGET)
 
-.PHONY: rust-fast-c-api-parity rust-stream-c-api-parity rust-codec-libs rust-cli rust-cli-parity rust-c-api rust-c-api-parity rust-checksum-test rust-tokens-test rust-token-parity bench-rust-checksum rust-decoder-test rust-decoder-parity rust-encoder-test rust-encoder-parity rust-entropy-parity
+.PHONY: rust-c-suite rust-fast-c-api-parity rust-stream-c-api-parity rust-codec-libs rust-cli rust-cli-parity rust-c-api rust-c-api-parity rust-checksum-test rust-tokens-test rust-token-parity bench-rust-checksum rust-decoder-test rust-decoder-parity rust-encoder-test rust-encoder-parity rust-entropy-parity
 rust-tokens-test:
 	@mkdir -p "$(RUST_BUILD)"
 	$(RUSTC) --edition=2021 -D warnings --test rust/plain-tokens/src/lib.rs -o "$(RUST_BUILD)/test_tokens"
@@ -239,6 +239,12 @@ rust-c-api-parity: rust-c-api $(TARGET)
 	"$(RUST_BUILD)/literal-oracle" run "$(RUST_BUILD)/literal.blobs" > "$(RUST_BUILD)/literal-c.trace"
 	"$(RUST_BUILD)/literal-check" run "$(RUST_BUILD)/literal.blobs" > "$(RUST_BUILD)/literal-rust.trace"
 	cmp "$(RUST_BUILD)/literal-c.trace" "$(RUST_BUILD)/literal-rust.trace"
+	$(CC) $(CFLAGS) $(SIMD_FLAGS) -DVV_SEQUENCE_GEN tests/rust_sequence_decode.c $(CORE_SRC) $(LDFLAGS) -o "$(RUST_BUILD)/sequence-oracle"
+	$(CC) $(CFLAGS) tests/rust_sequence_decode.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/sequence-check"
+	"$(RUST_BUILD)/sequence-oracle" gen "$(RUST_BUILD)/sequence.frames"
+	"$(RUST_BUILD)/sequence-oracle" run "$(RUST_BUILD)/sequence.frames" > "$(RUST_BUILD)/sequence-c.trace"
+	"$(RUST_BUILD)/sequence-check" run "$(RUST_BUILD)/sequence.frames" > "$(RUST_BUILD)/sequence-rust.trace"
+	cmp "$(RUST_BUILD)/sequence-c.trace" "$(RUST_BUILD)/sequence-rust.trace"
 
 # Compare stream bytes and every C call's status and counters.
 rust-stream-c-api-parity: rust-c-api
@@ -253,6 +259,24 @@ rust-stream-c-api-parity: rust-c-api
 	"$(RUST_BUILD)/c-stream-bounds"
 
 # Reuse the caller-owned page tests with the Rust C ABI.
+# Run the C test programs against the Rust C ABI alone. test_phase1_overflow
+# includes src/vv_decoder.c and tests the C decoder's internals.
+RUST_C_SUITE = test_roundtrip test_huffman test_ans test_sprint6 \
+	test_sprint16 test_streaming test_edge_cases test_format_spec test_stream_fuzz \
+	test_skip_checksum test_seq_v2 test_safezone_adversarial test_large_boundary \
+	test_dos_hang test_api_contract test_huffman4 test_secure_zero test_integration \
+	test_bcj test_exact_buffer_decode test_fast_workspace test_xxh64 test_decoder_bounds
+rust-c-suite: rust-c-api
+	@set -e; for t in $(RUST_C_SUITE); do \
+		echo "== $$t (Rust C ABI)"; \
+		$(CC) $(CFLAGS) tests/$$t.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/suite-$$t"; \
+		"$(RUST_BUILD)/suite-$$t" > "$(RUST_BUILD)/suite-$$t.log" 2>&1 || { cat "$(RUST_BUILD)/suite-$$t.log"; exit 1; }; \
+		tail -n 1 "$(RUST_BUILD)/suite-$$t.log"; \
+	done
+	@echo "== test_entropy_workspace (Rust C ABI)"
+	$(CC) $(CFLAGS) $(ENTROPY_TEST_FLAGS) tests/test_entropy_workspace.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(ENTROPY_TEST_LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/suite-test_entropy_workspace"
+	"$(RUST_BUILD)/suite-test_entropy_workspace"
+
 rust-fast-c-api-parity: rust-c-api
 	CC="$(CC)" RUST_C_API_ARCHIVE="$(RUST_BUILD)/libvaptvupt_c_api.a" python3 tests/rust_fast_c_api_parity.py
 

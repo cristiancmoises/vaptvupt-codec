@@ -34,6 +34,25 @@ mod entropy;
 mod legacy;
 mod stream;
 
+/// The SEQ ('S') and SEQ_V2 ('T') payload decoder of `vv_ans.h`, for the
+/// C ABI.
+pub mod sequences {
+    use crate::{entropy, Error};
+
+    /// Decode one SEQ payload into `frame[start..]`, with matches reaching
+    /// back to the start of `frame` and at most `max_offset` bytes. Returns
+    /// the bytes written. On error, `frame[start..]` holds unspecified bytes.
+    pub fn decode(
+        src: &[u8],
+        frame: &mut [u8],
+        start: usize,
+        v2: bool,
+        max_offset: usize,
+    ) -> Result<usize, Error> {
+        Ok(entropy::decode_sequences(src, frame, start, v2, max_offset)? - start)
+    }
+}
+
 /// The literal coders of `vv_ans.h` and `vv_huffman.h`, for the C ABI.
 pub mod literals {
     use crate::{entropy, legacy, Error};

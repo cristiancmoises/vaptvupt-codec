@@ -440,13 +440,17 @@ fn sequence_table(input: &mut &[u8], norm: &mut Norm) -> Result<()> {
 
 /// Decode one SEQ block. `frame` spans from the frame start to the block
 /// end and `start` is the block start inside it. Returns the end position.
+/// A literal run or match past the end of `frame` is
+/// [`Error::Overflow`](crate::Error::Overflow), as `VVA_ERR_OVERFLOW` in C;
+/// every other failure is [`Error::Corrupt`](crate::Error::Corrupt).
 pub fn decode_sequences(
     mut src: &[u8],
     frame: &mut [u8],
     start: usize,
     v2: bool,
     max_offset: usize,
-) -> Result<usize> {
+) -> core::result::Result<usize, crate::Error> {
+    use crate::Error::{Corrupt, Overflow};
     let capacity = frame.len() - start;
     let header = take(&mut src, 9)?;
     let total_lits = le(&header[..4]);
@@ -530,8 +534,11 @@ pub fn decode_sequences(
         state_ll = usize::from(e.baseline) + bits.read(u32::from(e.nbits)) as usize;
         let code = usize::from(e.symbol);
         let litlen = (LL_BASE[code] + bits.read(u32::from(LL_EXTRA[code]))) as usize;
-        if litlen > total_lits - lit_pos || litlen > frame.len() - op {
+        if litlen > total_lits - lit_pos {
             return Err(Corrupt);
+        }
+        if litlen > frame.len() - op {
+            return Err(Overflow);
         }
         let from = lit_start + lit_pos;
         frame.copy_within(from..from + litlen, op);
@@ -556,8 +563,11 @@ pub fn decode_sequences(
         state_ml = usize::from(e.baseline) + bits.read(u32::from(e.nbits)) as usize;
         let code = usize::from(e.symbol);
         let length = (ml_base[code] + bits.read(u32::from(ML_EXTRA[code]))) as usize;
-        if offset == 0 || offset > max_offset || offset > op || length > frame.len() - op {
+        if offset == 0 || offset > max_offset || offset > op {
             return Err(Corrupt);
+        }
+        if length > frame.len() - op {
+            return Err(Overflow);
         }
         crate::copy_match(frame, op, offset, length);
         op += length;

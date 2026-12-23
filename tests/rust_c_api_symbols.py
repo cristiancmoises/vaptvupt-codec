@@ -15,10 +15,6 @@ PROTOTYPE = re.compile(
 
 # Entry points still served only by C. Shrink this list as they are ported.
 PENDING = {
-    "vva_decode_sequences",
-    "vva_decode_sequences_limited",
-    "vva_decode_sequences_v2",
-    "vva_decode_sequences_v2_limited",
     "vva_encode_ctx",
 }
 

@@ -61,3 +61,5 @@ jobs:
         run: make SIMD=0 rust-stream-c-api-parity
       - name: Check caller-owned Rust FAST contexts against C
         run: make SIMD=0 rust-fast-c-api-parity
+      - name: Run the C test programs against the Rust C ABI
+        run: make SIMD=0 rust-c-suite

@@ -14,6 +14,7 @@ use vaptvupt_encoder::{self as encoder, Filter, Mode, Options};
 use vaptvupt_xxh64::{self as xxh64, Xxh64};
 
 const PARAM: i64 = -6;
+const CORRUPT: i64 = -2;
 const OVERFLOW: i64 = -4;
 const NOMEM: i64 = -3;
 const MAX_SLICE: usize = isize::MAX as usize;
@@ -1300,3 +1301,108 @@ literal_decoder!(
     HUFFMAN_WORKSPACE
 );
 literal_decoder!(vva_decode_ctx, Coder::Context);
+
+// ─── Sequence decoders (vv_ans.h) ──────────────────────────────────────────
+
+// History and output are decoded in private scratch: C reads the history
+// through a const pointer, and only the written prefix is copied back.
+// Matches reach at most max_offset bytes back, so older history is skipped
+// without changing which offsets are valid.
+unsafe fn decode_sequences(
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    dst_len: *mut usize,
+    dst_base: *const u8,
+    v2: bool,
+    max_offset: u32,
+) -> c_int {
+    if dst_len.is_null()
+        || dst_base.is_null()
+        || (dst.is_null() && dst_cap != 0)
+        || (src.is_null() && src_len != 0)
+        || src_len > MAX_SLICE
+        || (dst as usize) < (dst_base as usize)
+    {
+        return PARAM as c_int;
+    }
+    if max_offset == 0 || max_offset > 1 << 24 {
+        return CORRUPT as c_int;
+    }
+    let history = (dst as usize - dst_base as usize).min(max_offset as usize);
+    let Some(total) = history.checked_add(dst_cap).filter(|&n| n <= MAX_SLICE) else {
+        return PARAM as c_int;
+    };
+    let mut frame = Scratch(Vec::new());
+    if frame.0.try_reserve_exact(total).is_err() {
+        return NOMEM as c_int;
+    }
+    frame.0.resize(total, 0);
+    if history != 0 {
+        // SAFETY: the caller's history [dst_base, dst) is readable, and
+        // history bytes end at dst.
+        unsafe { ptr::copy_nonoverlapping(dst.sub(history), frame.0.as_mut_ptr(), history) };
+    }
+    // SAFETY: the caller supplies src_len readable bytes.
+    let payload = unsafe { input(src, src_len) };
+    match decoder::sequences::decode(payload, &mut frame.0, history, v2, max_offset as usize) {
+        Ok(written) => {
+            // SAFETY: written <= dst_cap; dst and dst_len are writable.
+            unsafe {
+                if written != 0 {
+                    ptr::copy_nonoverlapping(frame.0.as_ptr().add(history), dst, written);
+                }
+                dst_len.write(written);
+            }
+            0
+        }
+        Err(err) => err.c_code(),
+    }
+}
+
+macro_rules! sequence_decoder {
+    ($name:ident, $v2:expr) => {
+        /// # Safety
+        /// src is readable for src_len bytes, dst writable for dst_cap
+        /// bytes, [dst_base, dst) readable history and dst_len writable.
+        #[no_mangle]
+        pub unsafe extern "C" fn $name(
+            src: *const u8,
+            src_len: usize,
+            dst: *mut u8,
+            dst_cap: usize,
+            dst_len: *mut usize,
+            dst_base: *const u8,
+        ) -> c_int {
+            // SAFETY: forwarded caller contract.
+            unsafe { decode_sequences(src, src_len, dst, dst_cap, dst_len, dst_base, $v2, 1 << 24) }
+        }
+    };
+    ($name:ident, $v2:expr, limited) => {
+        /// # Safety
+        /// As for the unlimited form.
+        #[no_mangle]
+        pub unsafe extern "C" fn $name(
+            src: *const u8,
+            src_len: usize,
+            dst: *mut u8,
+            dst_cap: usize,
+            dst_len: *mut usize,
+            dst_base: *const u8,
+            max_offset: u32,
+        ) -> c_int {
+            // SAFETY: forwarded caller contract.
+            unsafe {
+                decode_sequences(
+                    src, src_len, dst, dst_cap, dst_len, dst_base, $v2, max_offset,
+                )
+            }
+        }
+    };
+}
+
+sequence_decoder!(vva_decode_sequences, false);
+sequence_decoder!(vva_decode_sequences_v2, true);
+sequence_decoder!(vva_decode_sequences_limited, false, limited);
+sequence_decoder!(vva_decode_sequences_v2_limited, true, limited);

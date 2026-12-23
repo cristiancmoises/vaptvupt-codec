@@ -144,6 +144,20 @@ Fixed in the C encoder:
   C-encoded sections of all five coders in 4198 variants (trailing bytes,
   truncation, bit flips, wrong counts and capacities, workspace and NULL
   checks) and `rust-c-api-parity` compares its C and Rust traces.
+- Export `vva_decode_sequences`, `vva_decode_sequences_v2` and their
+  `_limited` forms from the Rust C adapter. The Rust SEQ decoder now
+  reports a literal run or match past the output as OVERFLOW, as C does;
+  the frame decoder still maps it to CORRUPT. History is copied, up to
+  `max_offset` bytes, into private scratch with the output, so the
+  caller's history stays read-only. With literals declared but an empty
+  encoded section, C decodes uninitialized bytes and Rust returns CORRUPT.
+  `tests/rust_sequence_decode.c` decodes the 72 S and T blocks of 84
+  C-encoded balanced and extreme frames with their real history in 3744
+  variants, and `rust-c-api-parity` compares the C and Rust traces.
+- `make rust-c-suite` links 23 C test programs against the Rust C ABI
+  alone and runs them, plus `test_entropy_workspace` with allocation
+  failure injection. `test_phase1_overflow` stays C-only because it
+  includes the C decoder, and `test_sprint7` waits for `vva_encode_ctx`.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,
