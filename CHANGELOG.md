@@ -154,10 +154,15 @@ Fixed in the C encoder:
   `tests/rust_sequence_decode.c` decodes the 72 S and T blocks of 84
   C-encoded balanced and extreme frames with their real history in 3744
   variants, and `rust-c-api-parity` compares the C and Rust traces.
-- `make rust-c-suite` links 23 C test programs against the Rust C ABI
+- `make rust-c-suite` links 24 C test programs against the Rust C ABI
   alone and runs them, plus `test_entropy_workspace` with allocation
   failure injection. `test_phase1_overflow` stays C-only because it
-  includes the C decoder, and `test_sprint7` waits for `vva_encode_ctx`.
+  includes the C decoder.
+- Port `vva_encode_ctx`, the order-1 context tANS encoder, to Rust
+  (`entropy::context`) and export it. Its output is byte-identical to C
+  in the entropy parity gate. The Rust C adapter now defines all 56
+  external functions declared in `include/`, and the symbol check no
+  longer carries a pending list.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

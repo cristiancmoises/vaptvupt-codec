@@ -125,7 +125,7 @@ def main():
             path = tmp / f"lit-{name}.bin"
             path.write_bytes(blob)
             cap = 12288 + (len(blob) * 15 + 7) // 8 + 16
-            base += [(kind, cap, path) for kind in ("A", "I", "H", "H4")]
+            base += [(kind, cap, path) for kind in ("A", "I", "C", "H", "H4")]
 
         # Token streams from C FAST frames, 2- and 3-byte offsets.
         jobs = []
@@ -159,7 +159,8 @@ def main():
             if line.startswith("OK"):
                 n = int(line.split()[1])
                 cases += [(kind, n, path), (kind, max(n - 1, 0), path)]
-        cases += [(k, cap, tmp / "lit-text4096.bin") for k in ("H4", "A") for cap in (0, 2, 199, 200)]
+        cases += [(k, cap, tmp / "lit-text4096.bin") for k in ("H4", "A", "C")
+                  for cap in (0, 2, 199, 200, 600, 700)]
         c_lines = run(oracle, cases)
         r_lines = run(check, cases)
         a_lines = run(abi, cases) if abi else r_lines

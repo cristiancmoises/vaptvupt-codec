@@ -1004,6 +1004,7 @@ literal_encoder!(vva_encode, ans_bound, ans);
 literal_encoder!(vva_encode4, ans_bound, ans4);
 literal_encoder!(vvh_encode, huffman_bound, huffman);
 literal_encoder!(vvh_encode4, huffman_bound, huffman4);
+literal_encoder!(vva_encode_ctx, ans_bound, context);
 
 // C reads a 3-byte offset when off_bytes is 3 and two bytes otherwise, but
 // advances by off_bytes; values other than 2 and 3 are rejected here.

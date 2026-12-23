@@ -261,7 +261,7 @@ rust-stream-c-api-parity: rust-c-api
 # Reuse the caller-owned page tests with the Rust C ABI.
 # Run the C test programs against the Rust C ABI alone. test_phase1_overflow
 # includes src/vv_decoder.c and tests the C decoder's internals.
-RUST_C_SUITE = test_roundtrip test_huffman test_ans test_sprint6 \
+RUST_C_SUITE = test_roundtrip test_huffman test_ans test_sprint6 test_sprint7 \
 	test_sprint16 test_streaming test_edge_cases test_format_spec test_stream_fuzz \
 	test_skip_checksum test_seq_v2 test_safezone_adversarial test_large_boundary \
 	test_dos_hang test_api_contract test_huffman4 test_secure_zero test_integration \

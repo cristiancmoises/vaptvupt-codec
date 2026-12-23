@@ -26,6 +26,7 @@ fn main() -> ExitCode {
         let result = match kind {
             "A" => literal(entropy::ans(&src, &mut dst)),
             "I" => literal(entropy::ans4(&src, &mut dst)),
+            "C" => literal(entropy::context(&src, &mut dst)),
             "H" => literal(entropy::huffman(&src, &mut dst)),
             "H4" => literal(entropy::huffman4(&src, &mut dst)),
             _ => {

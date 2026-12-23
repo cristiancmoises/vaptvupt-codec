@@ -13,12 +13,6 @@ PROTOTYPE = re.compile(
 )
 
 
-# Entry points still served only by C. Shrink this list as they are ported.
-PENDING = {
-    "vva_encode_ctx",
-}
-
-
 def declared():
     names = set()
     for header in sorted((ROOT / "include").glob("*.h")):
@@ -47,17 +41,11 @@ def main():
         if len(f) == 3 and f[1] == "T"
     }
     wanted = declared()
-    missing = sorted(wanted - defined - PENDING)
-    stale = sorted(PENDING & defined)
-    if missing or stale:
-        if missing:
-            print("Rust C ABI is missing:", " ".join(missing))
-        if stale:
-            print("Ported, remove from PENDING:", " ".join(stale))
+    missing = sorted(wanted - defined)
+    if missing:
+        print("Rust C ABI is missing:", " ".join(missing))
         return 1
-    done = len(wanted - PENDING)
-    print(f"Rust C ABI defines {done} of {len(wanted)} declared functions;")
-    print(f"pending: {len(PENDING & wanted)}")
+    print(f"Rust C ABI defines all {len(wanted)} declared functions")
     return 0
 
 

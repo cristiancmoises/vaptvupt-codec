@@ -5,8 +5,8 @@
  * <xxh64 of the output>" or "ERR <code>". tests/rust_entropy_check.rs prints the
  * same format for the Rust coders.
  *
- * KIND is A (vva_encode), I (vva_encode4), H (vvh_encode), H4
- * (vvh_encode4), or S:OFF:COMPAT / T:OFF:COMPAT for
+ * KIND is A (vva_encode), I (vva_encode4), C (vva_encode_ctx), H
+ * (vvh_encode), H4 (vvh_encode4), or S:OFF:COMPAT / T:OFF:COMPAT for
  * vva_encode_sequences_compat / vva_encode_sequences_v2_compat with
  * OFF-byte offsets on a plain token stream.
  *
@@ -47,6 +47,7 @@ int main(void) {
         int off = 0, compat = 0;
         if (!strcmp(kind, "A")) rc = vva_encode(src, len, dst, cap, &out);
         else if (!strcmp(kind, "I")) rc = vva_encode4(src, len, dst, cap, &out);
+        else if (!strcmp(kind, "C")) rc = vva_encode_ctx(src, len, dst, cap, &out);
         else if (!strcmp(kind, "H")) rc = vvh_encode(src, len, dst, cap, &out);
         else if (!strcmp(kind, "H4")) rc = vvh_encode4(src, len, dst, cap, &out);
         else if (sscanf(kind + 1, ":%d:%d", &off, &compat) == 2 && kind[0] == 'S')

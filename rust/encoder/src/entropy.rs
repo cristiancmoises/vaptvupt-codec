@@ -330,6 +330,86 @@ pub fn ans4(src: &[u8], dst: &mut [u8]) -> Result<usize> {
     Ok(n)
 }
 
+/// Contexts seen fewer times than this share the global table (`CTX_MIN_OBS`).
+const CONTEXT_MIN: u32 = 16;
+
+/// `vva_encode_ctx`: order-1 context tANS (tag 'C'). Each literal is coded
+/// with the table of the previous literal (0 before the first), and each
+/// context keeps its own state. Output: global table, inherited-context
+/// bitmap, the other contexts' tables, 256 initial states, bitstream.
+pub fn context(src: &[u8], dst: &mut [u8]) -> Result<usize> {
+    if src.is_empty() {
+        return Ok(0);
+    }
+    let mut counts = alloc::vec![[0u32; SYMBOLS]; SYMBOLS];
+    let mut prev = 0;
+    for &b in src {
+        counts[prev][usize::from(b)] += 1;
+        prev = usize::from(b);
+    }
+    let mut global = [0u16; SYMBOLS];
+    normalize(&histogram(src), &mut global);
+
+    // A context with enough observations gets its own table, even when it
+    // holds a single symbol.
+    let mut inherited = [0xFFu8; 32];
+    let mut norms = alloc::vec![global; SYMBOLS];
+    for (c, row) in counts.iter().enumerate() {
+        if row.iter().sum::<u32>() >= CONTEXT_MIN {
+            normalize(row, &mut norms[c]);
+            inherited[c / 8] &= !(1 << (c % 8));
+        }
+    }
+    let own = |c: usize| inherited[c / 8] & (1 << (c % 8)) == 0;
+
+    let header = table_header(&global, 600).ok_or(Failed)?;
+    if dst.len() < 2 + header.len() + 32 {
+        return Err(Failed);
+    }
+    let mut head = Vec::new();
+    head.extend_from_slice(&(header.len() as u16).to_le_bytes());
+    head.extend_from_slice(&header);
+    head.extend_from_slice(&inherited);
+    for c in (0..SYMBOLS).filter(|&c| own(c)) {
+        let table = table_header(&norms[c], 600).ok_or(Failed)?;
+        if head.len() + 3 + table.len() > dst.len() {
+            return Err(Failed);
+        }
+        head.push(c as u8);
+        head.extend_from_slice(&(table.len() as u16).to_le_bytes());
+        head.extend_from_slice(&table);
+    }
+
+    let shared = AnsEncoder::new(&global);
+    let tables: Vec<Option<AnsEncoder>> = (0..SYMBOLS)
+        .map(|c| own(c).then(|| AnsEncoder::new(&norms[c])))
+        .collect();
+    let mut states = [0u32; SYMBOLS];
+    let mut pairs = Vec::with_capacity(src.len());
+    for i in (0..src.len()).rev() {
+        let c = if i == 0 { 0 } else { usize::from(src[i - 1]) };
+        let enc = tables[c].as_ref().unwrap_or(&shared);
+        let (next, value, n) = enc.encode(states[c], src[i]);
+        pairs.push((value, n));
+        states[c] = next;
+    }
+    let mut w = BitWriter::default();
+    for &(value, n) in pairs.iter().rev() {
+        w.add(value, n);
+    }
+    let bits = w.finish();
+
+    let total = head.len() + 2 * SYMBOLS + bits.len();
+    if total > dst.len() || total >= src.len() {
+        return Err(Failed);
+    }
+    let mut raw_states = [0u8; 2 * SYMBOLS];
+    for (c, &state) in states.iter().enumerate() {
+        raw_states[2 * c..2 * c + 2].copy_from_slice(&(state as u16).to_le_bytes());
+    }
+    Ok(emit(dst, &[&head, &raw_states, &bits]))
+}
+
 /// Huffman code lengths without a depth limit, by the two-queue merge of
 /// `build_code_lengths` and `est_huff_lengths` (stable ascending sort,
 /// leaves first on ties).
