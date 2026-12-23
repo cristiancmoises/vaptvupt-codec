@@ -95,6 +95,13 @@ Any toolchain with a static C library works; outside Guix, pass the same
 archive, and record its SHA-256 in `SHA256SUMS`. The C reference CLI
 (`make vaptvupt-c`) is a test oracle, not a release asset.
 
+Licensing differs from the 2.65.x binaries, which linked musl (MIT)
+statically. A static glibc build embeds LGPL-2.1-or-later code and needs
+glibc's license text and a source offer in the archive; a build for
+`x86_64-unknown-linux-musl` keeps the earlier terms. Either way, include
+the Rust standard library's MIT and Apache-2.0 notices and the GCC runtime
+library exception that apply to the linked runtime.
+
 ## 4. Publish without rewriting history
 
 For a new release, push the signed tag explicitly and fast-forward the
