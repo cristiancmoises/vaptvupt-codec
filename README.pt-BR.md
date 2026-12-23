@@ -231,8 +231,10 @@ carga, com saída no fio inalterada.
 ## Compilar e usar
 
 ```sh
-make
-make test
+make            # CLI Rust (./vaptvupt)
+make vaptvupt-c # oráculo de referência C11 (./vaptvupt-c)
+make test       # suite completa: test-c + rust-test
+make install    # instala ./vaptvupt, libvaptvupt_c_api.a e include/*.h (PREFIX/DESTDIR)
 vaptvupt -c -m balanced -o arquivo.zupt arquivo
 vaptvupt -d -o arquivo.out arquivo.zupt
 ```

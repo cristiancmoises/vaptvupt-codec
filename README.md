@@ -392,11 +392,14 @@ incompressible or record-style input (see the head-to-head table above).
 ## Build
 
 ```sh
-make            # -O3 -flto, default build
-make test       # full suite (see Testing)
+make            # Rust CLI (./vaptvupt)
+make vaptvupt-c # C11 reference oracle (./vaptvupt-c, -O3 -flto)
+make test       # full suite: test-c + rust-test (see Testing)
+make install    # installs ./vaptvupt, libvaptvupt_c_api.a, and include/*.h (PREFIX/DESTDIR)
 ```
 
-Requires a C11 compiler (gcc/clang). The default x86-64 decoder uses AVX2;
+Requires `rustc` (1.80+) for the default Rust CLI and a C11 compiler (gcc/clang)
+for the C oracle and C test suite. The default x86-64 C decoder uses AVX2;
 use a clean `SIMD=0` build for targets without it. Build variants:
 
 ```sh

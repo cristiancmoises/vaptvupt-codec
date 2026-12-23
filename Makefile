@@ -158,9 +158,18 @@ endif
 $(C_TARGET) $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN): $(CORE_HEADERS)
 $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN): $(CORE_HEADERS)
 
-.PHONY: all clean test test-c rust-test python-test fuzz fuzz-libfuzzer test-fuzz fuzz-clean bench-update speed-update speed-baseline speed-profile run_roundtrip run_huffman bench check-debug perf pgo
+.PHONY: all install clean test test-c rust-test python-test fuzz fuzz-libfuzzer test-fuzz fuzz-clean bench-update speed-update speed-baseline speed-profile run_roundtrip run_huffman bench check-debug perf pgo
 
 all: $(TARGET)
+
+PREFIX ?= /usr/local
+DESTDIR ?=
+
+install: $(TARGET) $(RUST_BUILD)/libvaptvupt_c_api.a
+	install -d "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/lib" "$(DESTDIR)$(PREFIX)/include"
+	install -m 755 $(TARGET) "$(DESTDIR)$(PREFIX)/bin/$(TARGET)"
+	install -m 644 "$(RUST_BUILD)/libvaptvupt_c_api.a" "$(DESTDIR)$(PREFIX)/lib/libvaptvupt_c_api.a"
+	install -m 644 $(CORE_HEADERS) "$(DESTDIR)$(PREFIX)/include/"
 
 .PHONY: rust-c-suite rust-fast-c-api-parity rust-stream-c-api-parity rust-codec-libs rust-cli rust-cli-parity rust-c-api rust-c-api-parity rust-checksum-test rust-tokens-test rust-token-parity bench-rust-checksum rust-decoder-test rust-decoder-parity rust-encoder-test rust-encoder-parity rust-entropy-parity
 rust-tokens-test:
@@ -623,7 +632,9 @@ rust-test: $(TARGET) $(C_TARGET) rust-checksum-test rust-tokens-test rust-decode
 		python3 reference/vv_decoder.py --self-test; python3 tests/corpus_negative.py; \
 		python3 tests/fuzz_differential.py --iters 1000 --seed 42; python3 tests/bench_gate.py
 
-test: test-c rust-test
+test:
+	$(MAKE) test-c
+	$(MAKE) rust-test
 
 # Run only the Python self-tests (decoder + encoder + ANS + corpus + fuzz + bench gate)
 python-test: $(TARGET)
