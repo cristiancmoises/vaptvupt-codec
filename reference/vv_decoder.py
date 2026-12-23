@@ -663,7 +663,6 @@ def self_test():
     candidates = [
         './vaptvupt',
         '../vaptvupt',
-        '/home/claude/vv/vaptvupt',
     ]
     if os.environ.get('VV_BIN'):
         candidates.insert(0, os.environ['VV_BIN'])
