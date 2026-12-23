@@ -70,7 +70,6 @@ SOURCES  = src/main.c $(CORE_SRC)
 TARGET   = vaptvupt
 C_TARGET = vaptvupt-c
 .DEFAULT_GOAL := all
-RUST_SOURCES = $(wildcard rust/*/src/*.rs rust/*/Cargo.toml)
 
 TEST1_SRC = tests/test_roundtrip.c $(CORE_SRC)
 TEST1_BIN = test_roundtrip
@@ -181,40 +180,52 @@ rust-token-parity: $(C_TARGET)
 rust-checksum-test:
 	CC="$(CC)" RUSTC="$(RUSTC)" python3 tests/rust_xxh64_parity.py
 
-rust-decoder-test:
+RUST_ENCODER_EXTERNS = --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" --extern "vaptvupt_decoder=$(RUST_BUILD)/libvaptvupt_decoder.rlib" -L "$(RUST_BUILD)"
+RUST_CODEC_RLIBS = $(RUST_BUILD)/libvaptvupt_xxh64.rlib $(RUST_BUILD)/libvaptvupt_decoder.rlib $(RUST_BUILD)/libvaptvupt_encoder.rlib
+
+$(RUST_BUILD)/libvaptvupt_xxh64.rlib: $(wildcard rust/xxh64/src/*.rs)
 	@mkdir -p "$(RUST_BUILD)"
-	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_xxh64 --crate-type rlib rust/xxh64/src/lib.rs -o "$(RUST_BUILD)/libvaptvupt_xxh64.rlib"
+	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_xxh64 --crate-type rlib rust/xxh64/src/lib.rs -o "$@"
+
+$(RUST_BUILD)/libvaptvupt_decoder.rlib: $(wildcard rust/decoder/src/*.rs) $(RUST_BUILD)/libvaptvupt_xxh64.rlib
+	@mkdir -p "$(RUST_BUILD)"
+	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_decoder --crate-type rlib rust/decoder/src/lib.rs --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" -o "$@"
+
+$(RUST_BUILD)/libvaptvupt_encoder.rlib: $(wildcard rust/encoder/src/*.rs) $(RUST_BUILD)/libvaptvupt_xxh64.rlib $(RUST_BUILD)/libvaptvupt_decoder.rlib
+	@mkdir -p "$(RUST_BUILD)"
+	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_encoder --crate-type rlib rust/encoder/src/lib.rs $(RUST_ENCODER_EXTERNS) -o "$@"
+
+$(RUST_BUILD)/vaptvupt-rust: rust/cli/src/main.rs rust/cli/Cargo.toml $(RUST_CODEC_RLIBS)
+	@mkdir -p "$(RUST_BUILD)"
+	CARGO_PKG_VERSION="$$(sed -n 's/^version = "\(.*\)"/\1/p' rust/cli/Cargo.toml)" $(RUSTC) --edition=2021 -D warnings -O rust/cli/src/main.rs $(RUST_ENCODER_EXTERNS) --extern "vaptvupt_encoder=$(RUST_BUILD)/libvaptvupt_encoder.rlib" -o "$@"
+
+$(RUST_BUILD)/libvaptvupt_c_api.a: $(wildcard rust/c-api/src/*.rs) $(RUST_CODEC_RLIBS)
+	@mkdir -p "$(RUST_BUILD)"
+	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_c_api --crate-type staticlib rust/c-api/src/lib.rs $(RUST_ENCODER_EXTERNS) --extern "vaptvupt_encoder=$(RUST_BUILD)/libvaptvupt_encoder.rlib" -o "$@"
+
+rust-decoder-test: $(RUST_BUILD)/libvaptvupt_xxh64.rlib
 	$(RUSTC) --edition=2021 -D warnings --test rust/decoder/src/lib.rs --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" -o "$(RUST_BUILD)/test_decoder"
 	"$(RUST_BUILD)/test_decoder"
 	$(RUSTC) --edition=2021 -D warnings -C opt-level=3 --test rust/decoder/src/lib.rs --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" -o "$(RUST_BUILD)/test_decoder_opt"
 	"$(RUST_BUILD)/test_decoder_opt"
 
-RUST_ENCODER_EXTERNS = --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" --extern "vaptvupt_decoder=$(RUST_BUILD)/libvaptvupt_decoder.rlib" -L "$(RUST_BUILD)"
-
-rust-encoder-test: rust-decoder-test
-	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_decoder --crate-type rlib rust/decoder/src/lib.rs --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" -o "$(RUST_BUILD)/libvaptvupt_decoder.rlib"
+rust-encoder-test: rust-decoder-test $(RUST_BUILD)/libvaptvupt_decoder.rlib
 	$(RUSTC) --edition=2021 -D warnings --test rust/encoder/src/lib.rs $(RUST_ENCODER_EXTERNS) -o "$(RUST_BUILD)/test_encoder"
 	"$(RUST_BUILD)/test_encoder"
 	$(RUSTC) --edition=2021 -D warnings -C opt-level=3 --test rust/encoder/src/lib.rs $(RUST_ENCODER_EXTERNS) -o "$(RUST_BUILD)/test_encoder_opt"
 	"$(RUST_BUILD)/test_encoder_opt"
 
-rust-codec-libs:
-	@mkdir -p "$(RUST_BUILD)"
-	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_xxh64 --crate-type rlib rust/xxh64/src/lib.rs -o "$(RUST_BUILD)/libvaptvupt_xxh64.rlib"
-	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_decoder --crate-type rlib rust/decoder/src/lib.rs --extern "vaptvupt_xxh64=$(RUST_BUILD)/libvaptvupt_xxh64.rlib" -o "$(RUST_BUILD)/libvaptvupt_decoder.rlib"
-	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_encoder --crate-type rlib rust/encoder/src/lib.rs $(RUST_ENCODER_EXTERNS) -o "$(RUST_BUILD)/libvaptvupt_encoder.rlib"
+rust-codec-libs: $(RUST_CODEC_RLIBS)
 
 # Build the dependency-free Rust development CLI with the same compiler as CI.
-rust-cli: rust-codec-libs
-	CARGO_PKG_VERSION="$$(sed -n 's/^version = "\(.*\)"/\1/p' rust/cli/Cargo.toml)" $(RUSTC) --edition=2021 -D warnings -O rust/cli/src/main.rs $(RUST_ENCODER_EXTERNS) --extern "vaptvupt_encoder=$(RUST_BUILD)/libvaptvupt_encoder.rlib" -o "$(RUST_BUILD)/vaptvupt-rust"
+rust-cli: $(RUST_BUILD)/vaptvupt-rust
 
 rust-cli-parity: rust-cli $(C_TARGET)
 	python3 tests/rust_cli_parity.py "./$(C_TARGET)" "$(RUST_BUILD)/vaptvupt-rust"
 	VV_BIN="$(RUST_BUILD)/vaptvupt-rust" python3 tests/cli_contract.py
 
 # Development archive for the existing one-shot C declarations.
-rust-c-api: rust-codec-libs
-	$(RUSTC) --edition=2021 -D warnings -O --crate-name vaptvupt_c_api --crate-type staticlib rust/c-api/src/lib.rs $(RUST_ENCODER_EXTERNS) --extern "vaptvupt_encoder=$(RUST_BUILD)/libvaptvupt_encoder.rlib" -o "$(RUST_BUILD)/libvaptvupt_c_api.a"
+rust-c-api: $(RUST_BUILD)/libvaptvupt_c_api.a
 
 rust-c-api-parity: rust-c-api $(C_TARGET)
 	python3 tests/rust_c_api_symbols.py "$(RUST_BUILD)/libvaptvupt_c_api.a"
@@ -353,9 +364,8 @@ $(C_TARGET): $(SOURCES)
 	@rm -f build_obj/vv_simd.o build_obj/vv_decoder.o
 	@echo "Build complete: ./$(C_TARGET) (C reference)"
 
-$(TARGET): $(RUST_SOURCES)
-	$(MAKE) rust-cli
-	cp "$(RUST_BUILD)/vaptvupt-rust" $(TARGET)
+$(TARGET): $(RUST_BUILD)/vaptvupt-rust
+	cp "$<" $(TARGET)
 
 $(TEST1_BIN): $(TEST1_SRC)
 	@mkdir -p build_obj
@@ -608,7 +618,7 @@ endif
 
 # Rust product: unit tests, C ABI parity, C programs on the Rust archive,
 # and CLI-level checks against ./$(TARGET).
-rust-test: $(TARGET) $(C_TARGET) rust-decoder-test rust-encoder-test rust-cli-parity rust-c-api-parity rust-stream-c-api-parity rust-fast-c-api-parity rust-c-suite
+rust-test: $(TARGET) $(C_TARGET) rust-checksum-test rust-tokens-test rust-decoder-test rust-encoder-test rust-cli-parity rust-c-api-parity rust-stream-c-api-parity rust-fast-c-api-parity rust-c-suite
 	@set -e; export VV_BIN=./$(TARGET); python3 tests/cli_window.py; python3 tests/cli_contract.py; \
 		python3 reference/vv_decoder.py --self-test; python3 tests/corpus_negative.py; \
 		python3 tests/fuzz_differential.py --iters 1000 --seed 42; python3 tests/bench_gate.py
