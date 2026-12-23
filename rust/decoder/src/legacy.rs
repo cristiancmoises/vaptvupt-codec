@@ -48,10 +48,10 @@ pub(crate) fn decode_block(
     // As in C, a zero count skips the literal coder entirely.
     if count > 0 {
         match tag {
-            b'H' => entropy::literals_huffman(section, &mut literals)?,
-            b'A' => entropy::literals_ans(section, &mut literals)?,
-            b'I' => entropy::literals_ans4(section, &mut literals)?,
-            _ => literals_context(section, &mut literals)?,
+            b'H' => _ = entropy::literals_huffman(section, &mut literals)?,
+            b'A' => _ = entropy::literals_ans(section, &mut literals)?,
+            b'I' => _ = entropy::literals_ans4(section, &mut literals)?,
+            _ => _ = literals_context(section, &mut literals)?,
         }
     }
     decode_tokens(data, Some(&literals), frame, pos, window)
@@ -66,7 +66,9 @@ fn read_table(section: &[u8], norm: &mut Norm) -> Result<(), Error> {
 
 /// `vva_decode_ctx`: each literal is coded with the table of the previous
 /// literal (0 before the first one), and every context keeps its own state.
-fn literals_context(mut src: &[u8], out: &mut [u8]) -> Result<(), Error> {
+/// Returns the bytes consumed.
+pub(crate) fn literals_context(section: &[u8], out: &mut [u8]) -> Result<usize, Error> {
+    let mut src = section;
     let mut norm = [0u16; SYMBOLS];
     let size = read_le(&mut src, 2)?;
     read_table(take(&mut src, size)?, &mut norm)?;
@@ -108,5 +110,5 @@ fn literals_context(mut src: &[u8], out: &mut [u8]) -> Result<(), Error> {
         states[context] = u32::from(e.baseline) + bits.read(u32::from(e.nbits));
         context = usize::from(e.symbol);
     }
-    Ok(())
+    Ok(section.len() - src.len() + bits.consumed())
 }

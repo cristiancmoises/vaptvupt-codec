@@ -34,6 +34,42 @@ mod entropy;
 mod legacy;
 mod stream;
 
+/// The literal coders of `vv_ans.h` and `vv_huffman.h`, for the C ABI.
+pub mod literals {
+    use crate::{entropy, legacy, Error};
+
+    /// A literal coding, by its ENTROPY tag.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Coder {
+        /// `vva_decode` (tag 'A').
+        Ans,
+        /// `vva_decode4` (tag 'I').
+        Ans4,
+        /// `vvh_decode` (tag 'H').
+        Huffman,
+        /// `vvh_decode4`.
+        Huffman4,
+        /// `vva_decode_ctx` (tag 'C').
+        Context,
+    }
+
+    /// Decode `out.len()` literals from the start of `src` and return the
+    /// input bytes consumed, as `src_consumed` reports in C. On error,
+    /// `out` holds unspecified bytes.
+    pub fn decode(coder: Coder, src: &[u8], out: &mut [u8]) -> Result<usize, Error> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        Ok(match coder {
+            Coder::Ans => entropy::literals_ans(src, out)?,
+            Coder::Ans4 => entropy::literals_ans4(src, out)?,
+            Coder::Huffman => entropy::literals_huffman(src, out)?,
+            Coder::Huffman4 => entropy::literals_huffman4(src, out)?,
+            Coder::Context => legacy::literals_context(src, out)?,
+        })
+    }
+}
+
 pub use stream::{Progress, StreamDecoder, StreamError};
 
 use alloc::vec::Vec;

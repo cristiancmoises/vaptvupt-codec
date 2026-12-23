@@ -15,24 +15,11 @@ PROTOTYPE = re.compile(
 
 # Entry points still served only by C. Shrink this list as they are ported.
 PENDING = {
-    "vva_decode",
-    "vva_decode4",
-    "vva_decode4_with_workspace",
-    "vva_decode_ctx",
     "vva_decode_sequences",
     "vva_decode_sequences_limited",
     "vva_decode_sequences_v2",
     "vva_decode_sequences_v2_limited",
-    "vva_decode_with_workspace",
-    "vva_decode_workspace_alignment",
-    "vva_decode_workspace_size",
     "vva_encode_ctx",
-    "vvh_decode",
-    "vvh_decode4",
-    "vvh_decode4_with_workspace",
-    "vvh_decode_with_workspace",
-    "vvh_decode_workspace_alignment",
-    "vvh_decode_workspace_size",
 }
 
 

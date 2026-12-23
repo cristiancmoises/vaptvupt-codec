@@ -134,6 +134,16 @@ Fixed in the C encoder:
   every external function declared in `include/` against the archive;
   17 entropy decoder entry points and `vva_encode_ctx` remain listed as
   pending.
+- Export the literal decoders from the Rust C adapter: `vva_decode`,
+  `vva_decode4`, `vvh_decode`, `vvh_decode4`, their `*_with_workspace`
+  forms with C's size and alignment queries, and `vva_decode_ctx`. The
+  Rust decoders now report `src_consumed` as C does, and the 4-way tANS
+  decoder no longer rejects a final 0-3 symbol tail state that C leaves
+  unchecked. The workspace is validated as in C but unused, because the
+  Rust tables live on the stack. `tests/rust_literal_decode.c` decodes
+  C-encoded sections of all five coders in 4198 variants (trailing bytes,
+  truncation, bit flips, wrong counts and capacities, workspace and NULL
+  checks) and `rust-c-api-parity` compares its C and Rust traces.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

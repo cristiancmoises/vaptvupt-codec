@@ -83,6 +83,13 @@ impl<'a> Bits<'a> {
     fn available(&self) -> usize {
         (self.data.len() * 8).saturating_sub(self.pos)
     }
+
+    /// Whole bytes holding the bits read so far, at most the stream length.
+    /// The C readers report the same count: bytes loaded minus whole bytes
+    /// still unread in the accumulator.
+    pub(crate) fn consumed(&self) -> usize {
+        self.pos.div_ceil(8).min(self.data.len())
+    }
 }
 
 pub(crate) fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8]> {
@@ -206,8 +213,9 @@ pub(crate) fn build_ans(norm: &Norm, table: &mut AnsTable) {
 }
 
 /// Literal tANS header and table shared by the single and 4-way decoders.
-/// Returns the header size, or fills `out` for a single-symbol table.
-fn literal_table(src: &[u8], out: &mut [u8], table: &mut AnsTable) -> Result<Option<usize>> {
+/// Returns the header size and whether a table was built; a single-symbol
+/// header fills `out` instead.
+fn literal_table(src: &[u8], out: &mut [u8], table: &mut AnsTable) -> Result<(usize, bool)> {
     let mut norm = [0; SYMBOLS];
     let header = read_norm(src, &mut norm);
     if header == 0 || norm_sum(&norm) != TABLE_SIZE as u32 {
@@ -215,16 +223,18 @@ fn literal_table(src: &[u8], out: &mut [u8], table: &mut AnsTable) -> Result<Opt
     }
     if let Some(s) = norm.iter().position(|&f| f == TABLE_SIZE as u16) {
         out.fill(s as u8);
-        return Ok(None);
+        return Ok((header, false));
     }
     build_ans(&norm, table);
-    Ok(Some(header))
+    Ok((header, true))
 }
 
-fn ans_step(table: &AnsTable, state: &mut u32, bits: &mut Bits) -> Result<u8> {
+/// One tANS symbol. `check` rejects an out-of-range next state; a state
+/// that is never used again may stay unchecked, as in the C 4-way tail.
+fn ans_step(table: &AnsTable, state: &mut u32, bits: &mut Bits, check: bool) -> Result<u8> {
     let e = table[*state as usize];
     *state = u32::from(e.baseline) + bits.read(u32::from(e.nbits));
-    if *state as usize >= TABLE_SIZE {
+    if check && *state as usize >= TABLE_SIZE {
         return Err(Corrupt);
     }
     Ok(e.symbol)
@@ -238,27 +248,30 @@ fn initial_state(raw: &[u8]) -> Result<u32> {
     Ok(state)
 }
 
-/// `lit_fmt` 2: single-stream tANS.
-pub(crate) fn literals_ans(src: &[u8], out: &mut [u8]) -> Result<()> {
+/// `lit_fmt` 2: single-stream tANS. Returns the bytes consumed.
+pub(crate) fn literals_ans(src: &[u8], out: &mut [u8]) -> Result<usize> {
     let mut table = [Entry::default(); TABLE_SIZE];
-    let Some(header) = literal_table(src, out, &mut table)? else {
-        return Ok(());
-    };
+    let (header, built) = literal_table(src, out, &mut table)?;
+    if !built {
+        return Ok(header);
+    }
     let mut rest = &src[header..];
     let mut state = initial_state(take(&mut rest, 2)?)?;
     let mut bits = Bits::new(rest);
     for b in out {
-        *b = ans_step(&table, &mut state, &mut bits)?;
+        *b = ans_step(&table, &mut state, &mut bits, true)?;
     }
-    Ok(())
+    Ok(header + 2 + bits.consumed())
 }
 
-/// `lit_fmt` 1: four interleaved tANS states sharing one table.
-pub(crate) fn literals_ans4(src: &[u8], out: &mut [u8]) -> Result<()> {
+/// `lit_fmt` 1: four interleaved tANS states sharing one table. Returns the
+/// bytes consumed: everything up to the end of the fourth stream.
+pub(crate) fn literals_ans4(src: &[u8], out: &mut [u8]) -> Result<usize> {
     let mut table = [Entry::default(); TABLE_SIZE];
-    let Some(header) = literal_table(src, out, &mut table)? else {
-        return Ok(());
-    };
+    let (header, built) = literal_table(src, out, &mut table)?;
+    if !built {
+        return Ok(header);
+    }
     let mut rest = &src[header..];
     let fields = take(&mut rest, 24)?;
     let mut states = [0u32; 4];
@@ -274,10 +287,13 @@ pub(crate) fn literals_ans4(src: &[u8], out: &mut [u8]) -> Result<()> {
     for (i, lane) in lanes.iter_mut().enumerate() {
         *lane = Bits::new(take(&mut rest, le(&fields[8 + 4 * i..12 + 4 * i]))?);
     }
+    // C checks the states produced by whole groups of four; the 0-3 tail
+    // states are never used again and stay unchecked.
+    let checked = out.len() & !3;
     for (i, b) in out.iter_mut().enumerate() {
-        *b = ans_step(&table, &mut states[i & 3], &mut lanes[i & 3])?;
+        *b = ans_step(&table, &mut states[i & 3], &mut lanes[i & 3], i < checked)?;
     }
-    Ok(())
+    Ok(src.len() - rest.len())
 }
 
 // ─── Canonical Huffman ─────────────────────────────────────────────────────
@@ -377,18 +393,19 @@ impl Huffman {
     }
 }
 
-/// `lit_fmt` 3: single-stream Huffman.
-pub(crate) fn literals_huffman(src: &[u8], out: &mut [u8]) -> Result<()> {
+/// `lit_fmt` 3: single-stream Huffman. Returns the bytes consumed.
+pub(crate) fn literals_huffman(src: &[u8], out: &mut [u8]) -> Result<usize> {
     let (table, header) = Huffman::read(src)?;
     let mut bits = Bits::new(&src[header..]);
     for b in out {
         *b = table.decode(&mut bits)?;
     }
-    Ok(())
+    Ok(header + bits.consumed())
 }
 
-/// `lit_fmt` 4: four Huffman streams, symbol `i` in stream `i % 4`.
-fn literals_huffman4(src: &[u8], out: &mut [u8]) -> Result<()> {
+/// `lit_fmt` 4: four Huffman streams, symbol `i` in stream `i % 4`. The
+/// first stream takes the remaining input, so all of `src` is consumed.
+pub(crate) fn literals_huffman4(src: &[u8], out: &mut [u8]) -> Result<usize> {
     let (table, header) = Huffman::read(src)?;
     let mut rest = &src[header..];
     let sizes = take(&mut rest, 9)?;
@@ -409,7 +426,7 @@ fn literals_huffman4(src: &[u8], out: &mut [u8]) -> Result<()> {
     for (i, byte) in out.iter_mut().enumerate() {
         *byte = table.decode(&mut lanes[i & 3])?;
     }
-    Ok(())
+    Ok(src.len())
 }
 
 // ─── Sequences ─────────────────────────────────────────────────────────────
@@ -447,10 +464,10 @@ pub fn decode_sequences(
         }
         let out = &mut frame[lit_start..];
         match literal_format {
-            1 => literals_ans4(encoded, out)?,
-            2 => literals_ans(encoded, out)?,
-            3 => literals_huffman(encoded, out)?,
-            4 => literals_huffman4(encoded, out)?,
+            1 => _ = literals_ans4(encoded, out)?,
+            2 => _ = literals_ans(encoded, out)?,
+            3 => _ = literals_huffman(encoded, out)?,
+            4 => _ = literals_huffman4(encoded, out)?,
             // As in C, 0 and every unassigned value select raw literals.
             _ => out.copy_from_slice(encoded.get(..total_lits).ok_or(Corrupt)?),
         }

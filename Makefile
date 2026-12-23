@@ -233,6 +233,12 @@ rust-c-api-parity: rust-c-api $(TARGET)
 	"$(RUST_BUILD)/c-api-bcj"
 	$(CC) $(CFLAGS) -DVV_DISABLE_SIMD=1 tests/test_scalar.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-scalar"
 	"$(RUST_BUILD)/c-api-scalar"
+	$(CC) $(CFLAGS) $(SIMD_FLAGS) -DVV_LITERAL_GEN tests/rust_literal_decode.c $(CORE_SRC) $(LDFLAGS) -o "$(RUST_BUILD)/literal-oracle"
+	$(CC) $(CFLAGS) tests/rust_literal_decode.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/literal-check"
+	"$(RUST_BUILD)/literal-oracle" gen "$(RUST_BUILD)/literal.blobs"
+	"$(RUST_BUILD)/literal-oracle" run "$(RUST_BUILD)/literal.blobs" > "$(RUST_BUILD)/literal-c.trace"
+	"$(RUST_BUILD)/literal-check" run "$(RUST_BUILD)/literal.blobs" > "$(RUST_BUILD)/literal-rust.trace"
+	cmp "$(RUST_BUILD)/literal-c.trace" "$(RUST_BUILD)/literal-rust.trace"
 
 # Compare stream bytes and every C call's status and counters.
 rust-stream-c-api-parity: rust-c-api

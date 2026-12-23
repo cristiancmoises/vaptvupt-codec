@@ -1089,3 +1089,214 @@ sequence_encoder!(vva_encode_sequences, false);
 sequence_encoder!(vva_encode_sequences_v2, true);
 sequence_encoder!(vva_encode_sequences_compat, false, compat);
 sequence_encoder!(vva_encode_sequences_v2_compat, true, compat);
+
+// ─── Literal decoders (vv_huffman.h, vv_ans.h) ─────────────────────────────
+
+use decoder::literals::Coder;
+
+// sizeof and _Alignof of vvh_dec_table_t (u32[4096], u16[256], u8[256],
+// u8[256], int) and of ANS_L vva_dec_entry_t entries (u8, u8, u16). The
+// Rust decoders keep their tables on the stack; the workspace is checked
+// like C and otherwise unused.
+const HUFFMAN_WORKSPACE: (usize, usize) = (4096 * 4 + 256 * 2 + 256 + 256 + 4, 4);
+const ANS_WORKSPACE: (usize, usize) = (4096 * 4, 2);
+
+#[no_mangle]
+pub extern "C" fn vvh_decode_workspace_size() -> usize {
+    HUFFMAN_WORKSPACE.0
+}
+
+#[no_mangle]
+pub extern "C" fn vvh_decode_workspace_alignment() -> usize {
+    HUFFMAN_WORKSPACE.1
+}
+
+#[no_mangle]
+pub extern "C" fn vva_decode_workspace_size() -> usize {
+    ANS_WORKSPACE.0
+}
+
+#[no_mangle]
+pub extern "C" fn vva_decode_workspace_alignment() -> usize {
+    ANS_WORKSPACE.1
+}
+
+// The body shared by every literal decoder once arguments are checked.
+// The destination is zeroed first so it can be borrowed as initialized.
+unsafe fn decode_literals(
+    coder: Coder,
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    num_literals: usize,
+    src_consumed: *mut usize,
+) -> c_int {
+    if src_consumed.is_null() {
+        return PARAM as c_int;
+    }
+    if num_literals == 0 {
+        // SAFETY: src_consumed is a writable size_t.
+        unsafe { src_consumed.write(0) };
+        return 0;
+    }
+    if num_literals > dst_cap {
+        return OVERFLOW as c_int;
+    }
+    if dst.is_null() || (src.is_null() && src_len != 0) || src_len > MAX_SLICE {
+        return PARAM as c_int;
+    }
+    // SAFETY: dst is writable for dst_cap >= num_literals bytes and does not
+    // overlap src; zeroing makes the slice initialized.
+    let out = unsafe {
+        ptr::write_bytes(dst, 0, num_literals);
+        slice::from_raw_parts_mut(dst, num_literals)
+    };
+    // SAFETY: the caller supplies src_len readable bytes.
+    match decoder::literals::decode(coder, unsafe { input(src, src_len) }, out) {
+        Ok(consumed) => {
+            // SAFETY: src_consumed is a writable size_t.
+            unsafe { src_consumed.write(consumed) };
+            0
+        }
+        Err(err) => err.c_code(),
+    }
+}
+
+// Argument checks of the *_with_workspace entry points, in C's order.
+unsafe fn decode_with_workspace(
+    coder: Coder,
+    (size, align): (usize, usize),
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    num_literals: usize,
+    src_consumed: *mut usize,
+    workspace: *mut std::ffi::c_void,
+    workspace_cap: usize,
+) -> c_int {
+    if src_consumed.is_null() || (src.is_null() && src_len != 0) || (dst.is_null() && dst_cap != 0)
+    {
+        return PARAM as c_int;
+    }
+    if num_literals == 0 {
+        // SAFETY: src_consumed is a writable size_t.
+        unsafe { src_consumed.write(0) };
+        return 0;
+    }
+    if src.is_null() || dst.is_null() {
+        return PARAM as c_int;
+    }
+    if num_literals > dst_cap {
+        return OVERFLOW as c_int;
+    }
+    if workspace.is_null() || workspace as usize % align != 0 {
+        return PARAM as c_int;
+    }
+    if workspace_cap < size {
+        return OVERFLOW as c_int;
+    }
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        decode_literals(
+            coder,
+            src,
+            src_len,
+            dst,
+            dst_cap,
+            num_literals,
+            src_consumed,
+        )
+    }
+}
+
+macro_rules! literal_decoder {
+    ($name:ident, $workspace_name:ident, $coder:expr, $workspace:expr) => {
+        literal_decoder!($name, $coder);
+
+        /// # Safety
+        /// As for the version without a workspace; a non-null workspace is
+        /// writable for workspace_cap bytes.
+        #[no_mangle]
+        pub unsafe extern "C" fn $workspace_name(
+            src: *const u8,
+            src_len: usize,
+            dst: *mut u8,
+            dst_cap: usize,
+            num_literals: usize,
+            src_consumed: *mut usize,
+            workspace: *mut std::ffi::c_void,
+            workspace_cap: usize,
+        ) -> c_int {
+            // SAFETY: forwarded caller contract.
+            unsafe {
+                decode_with_workspace(
+                    $coder,
+                    $workspace,
+                    src,
+                    src_len,
+                    dst,
+                    dst_cap,
+                    num_literals,
+                    src_consumed,
+                    workspace,
+                    workspace_cap,
+                )
+            }
+        }
+    };
+    ($name:ident, $coder:expr) => {
+        /// # Safety
+        /// src is readable for src_len bytes, dst writable for dst_cap
+        /// bytes without overlapping src, and src_consumed writable.
+        #[no_mangle]
+        pub unsafe extern "C" fn $name(
+            src: *const u8,
+            src_len: usize,
+            dst: *mut u8,
+            dst_cap: usize,
+            num_literals: usize,
+            src_consumed: *mut usize,
+        ) -> c_int {
+            // SAFETY: forwarded caller contract.
+            unsafe {
+                decode_literals(
+                    $coder,
+                    src,
+                    src_len,
+                    dst,
+                    dst_cap,
+                    num_literals,
+                    src_consumed,
+                )
+            }
+        }
+    };
+}
+
+literal_decoder!(
+    vva_decode,
+    vva_decode_with_workspace,
+    Coder::Ans,
+    ANS_WORKSPACE
+);
+literal_decoder!(
+    vva_decode4,
+    vva_decode4_with_workspace,
+    Coder::Ans4,
+    ANS_WORKSPACE
+);
+literal_decoder!(
+    vvh_decode,
+    vvh_decode_with_workspace,
+    Coder::Huffman,
+    HUFFMAN_WORKSPACE
+);
+literal_decoder!(
+    vvh_decode4,
+    vvh_decode4_with_workspace,
+    Coder::Huffman4,
+    HUFFMAN_WORKSPACE
+);
+literal_decoder!(vva_decode_ctx, Coder::Context);
