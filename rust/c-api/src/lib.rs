@@ -252,10 +252,25 @@ pub unsafe extern "C" fn vv_decompress_flags(
     }
     // SAFETY: the caller supplies readable input of the declared length.
     let source = unsafe { input(src, src_len) };
-    let mut output = Scratch(Vec::new());
     let options = decoder::Options {
         skip_checksum: flags & 1 != 0,
     };
+    // When the block headers fit the output, decode in place: no block can
+    // overflow, so the result equals the growing path's. Otherwise that
+    // path reports errors in C's order.
+    if let Ok(size) = decoder::decompressed_size(source, dst_cap.min(MAX_SLICE)) {
+        // SAFETY: dst is writable for dst_cap >= size bytes and does not
+        // overlap src; zeroing makes the slice initialized.
+        let out = unsafe {
+            ptr::write_bytes(dst, 0, size);
+            slice::from_raw_parts_mut(dst, size)
+        };
+        return match decoder::decompress_with(source, out, options) {
+            Ok(written) => written as i64,
+            Err(err) => i64::from(err.c_code()),
+        };
+    }
+    let mut output = Scratch(Vec::new());
     match decoder::decompress_grow(source, &mut output.0, dst_cap.min(MAX_SLICE), options) {
         Ok(written) => {
             // SAFETY: the decoder constrained the result to dst_cap.
@@ -670,10 +685,13 @@ pub unsafe extern "C" fn vv_fast_context_init(
     }
     let ctx = storage.cast::<FastContext>();
     // SAFETY: validated size and alignment cover the metadata, roots,
-    // chain and frame scratch. Initialize all bytes before creating Rust
-    // references to storage supplied by malloc. No references have escaped.
+    // chain and frame scratch. Zero the chain and scratch now; the roots
+    // stay uninitialized until the first compression zeroes them, as C
+    // clears its roots lazily. No references have escaped.
     unsafe {
-        ptr::write_bytes(storage.cast::<u8>(), 0, required);
+        let roots_end =
+            std::mem::size_of::<FastContext>() + encoder::page::ROOTS * std::mem::size_of::<u16>();
+        ptr::write_bytes(storage.cast::<u8>().add(roots_end), 0, required - roots_end);
         ctx.write(FastContext {
             options,
             max_input,
@@ -708,6 +726,19 @@ pub unsafe extern "C" fn vv_fast_context_compress(
     if dst_cap < encoder::compress_bound(src_len).expect("page bound") {
         return OVERFLOW;
     }
+    if metadata.next_base == 0 {
+        // SAFETY: the roots follow the metadata; zeroing initializes them
+        // before any reference is formed (see vv_fast_context_init).
+        unsafe {
+            ptr::write_bytes(
+                ctx.cast::<u8>()
+                    .add(std::mem::size_of::<FastContext>())
+                    .cast::<u16>(),
+                0,
+                encoder::page::ROOTS,
+            )
+        };
+    }
     let chain_slots = metadata.max_input.next_power_of_two();
     let scratch_len = encoder::page::scratch_size(metadata.max_input).expect("initialized page");
     // SAFETY: initialization reserved these disjoint, correctly aligned
@@ -737,16 +768,22 @@ pub unsafe extern "C" fn vv_fast_context_compress(
         &mut metadata.next_base,
         &metadata.options,
     );
+    // The scratch is all zero between calls. A compressed frame wrote only
+    // its own bytes; a raw fallback may have left abandoned tokens anywhere.
+    let mut dirty = scratch.len();
     let code = match result {
         Ok(written) => {
             // SAFETY: the page bound fits dst_cap, and scratch is initialized
             // independent storage. Copy only the encoded frame prefix.
             unsafe { ptr::copy_nonoverlapping(scratch.as_ptr(), dst, written) };
+            if scratch[16] & 3 == 1 {
+                dirty = written;
+            }
             written as i64
         }
         Err(err) => i64::from(err.c_code()),
     };
-    scratch.fill(0);
+    scratch[..dirty].fill(0);
     std::hint::black_box(scratch);
     code
 }

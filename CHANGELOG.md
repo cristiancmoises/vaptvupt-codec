@@ -186,6 +186,17 @@ Fixed in the C encoder:
   with AVX2 rose from 64-69% to 84-89% of C in FAST mode and to 82-94% in
   balanced and extreme mode; encoder parity still holds on all 6000
   cases.
+- Trim per-call costs in the Rust C adapter for small pages.
+  `vv_decompress` decodes straight into the caller's buffer when the
+  frame's block sizes fit it, instead of decoding into a heap buffer and
+  copying; other inputs keep the old path and C's error order. FAST
+  contexts clear only the scratch bytes a compressed frame wrote, leave
+  the 512 KiB root table to the first compression as C does, and inline
+  the page matcher. In `bench/bench_page_profile.c` with 4 KiB pages
+  (`--pages 8`), Rust now decodes at 89-106% of C (zero-filled pages are
+  much faster than C), encodes at 82-95% of C with a FAST context and
+  82-88% one-shot, and sets up a context in about 0.1 us instead of
+  6.5 us (C: 0.05 us).
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

@@ -28,21 +28,27 @@ struct PageMatcher<'a> {
 }
 
 impl MatchFinder for PageMatcher<'_> {
+    #[inline(always)]
     fn config(&self) -> &Config {
         &self.config
     }
+    #[inline(always)]
     fn reps(&self) -> &[u32; 3] {
         &self.rep
     }
+    #[inline(always)]
     fn max_match(&self) -> usize {
         65535
     }
+    #[inline(always)]
     fn candidate(&self, data: &[u8], pos: usize, end: usize) -> i32 {
         i32::from(self.roots[lz::hash(data, pos, end)]) - self.base
     }
+    #[inline(always)]
     fn previous(&self, pos: usize) -> i32 {
         i32::from(self.chain[pos & self.mask]) - self.base
     }
+    #[inline(always)]
     fn insert(&mut self, data: &[u8], pos: usize, end: usize) {
         if pos + 4 <= end {
             let hash = lz::hash(data, pos, end);
@@ -50,14 +56,17 @@ impl MatchFinder for PageMatcher<'_> {
             self.roots[hash] = (self.base + pos as i32) as u16;
         }
     }
+    #[inline(always)]
     fn update_rep(&mut self, offset: u32) {
         if offset != self.rep[0] {
             self.rep = [offset, self.rep[0], self.rep[1]];
         }
     }
+    #[inline(always)]
     fn rep_match(&self, data: &[u8], pos: usize, end: usize) -> Option<(usize, usize)> {
         lz::rep_match4(data, pos, end, &self.rep, 65535)
     }
+    #[inline(always)]
     fn chain_match(&self, data: &[u8], pos: usize, end: usize) -> (usize, usize) {
         self.single_probe(data, pos, end)
     }
@@ -82,7 +91,9 @@ fn begin(next: &mut u32, length: usize) -> i32 {
 ///
 /// roots needs ROOTS entries. chain needs a power-of-two entry count that
 /// covers min(input length, window size). Reuse the same tables with next,
-/// initially zero, to avoid clearing the roots on every small page.
+/// initially zero, to avoid clearing the roots on every small page. While
+/// next is zero the roots must be all zero; they are cleared again only
+/// when the position range wraps.
 /// All buffers are borrowed and this function performs no heap allocation.
 pub fn compress(
     src: &[u8],
@@ -111,8 +122,9 @@ pub fn compress(
     if frame.len() < compress_bound(src.len()).ok_or(Error::Overflow)? {
         return Err(Error::Overflow);
     }
+    let first = *next == 0;
     let base = begin(next, src.len());
-    if base == 1 {
+    if base == 1 && !first {
         roots[..ROOTS].fill(0);
     }
     let slots = chain.len().min(1 << window_log);
