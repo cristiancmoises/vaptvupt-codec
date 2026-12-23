@@ -158,12 +158,22 @@ endif
 $(C_TARGET) $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN): $(CORE_HEADERS)
 $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN): $(CORE_HEADERS)
 
-.PHONY: all install clean test test-c rust-test python-test fuzz fuzz-libfuzzer test-fuzz fuzz-clean bench-update speed-update speed-baseline speed-profile run_roundtrip run_huffman bench check-debug perf pgo
+.PHONY: all install static-cli clean test test-c rust-test python-test fuzz fuzz-libfuzzer test-fuzz fuzz-clean bench-update speed-update speed-baseline speed-profile run_roundtrip run_huffman bench check-debug perf pgo
 
 all: $(TARGET)
 
 PREFIX ?= /usr/local
 DESTDIR ?=
+
+# Fully static Linux CLI for release archives. Needs a static C library
+# (for example `guix shell glibc:static gcc-toolchain`). Static glibc
+# executables must not be position-independent, or they crash at startup.
+STATIC_TARGET = vaptvupt-static
+static-cli:
+	$(MAKE) RUSTC="$(RUSTC) -C target-feature=+crt-static -C relocation-model=static" RUST_BUILD=build/rust-static build/rust-static/vaptvupt-rust
+	cp build/rust-static/vaptvupt-rust $(STATIC_TARGET)
+	@if ldd $(STATIC_TARGET) >/dev/null 2>&1; then echo "$(STATIC_TARGET) is dynamically linked" >&2; exit 1; fi
+	VV_BIN=./$(STATIC_TARGET) python3 tests/cli_contract.py
 
 install: $(TARGET) $(RUST_BUILD)/libvaptvupt_c_api.a
 	install -d "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/lib" "$(DESTDIR)$(PREFIX)/include"
@@ -842,7 +852,7 @@ clean:
 	rm -f test_compact_context
 	rm -f test_small_encoder_alloc
 	rm -f test_mt_failure
-	rm -f $(TARGET) $(C_TARGET) $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN) $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN) *.vv *.zupt *.orig
+	rm -f $(TARGET) $(C_TARGET) $(STATIC_TARGET) $(TEST1_BIN) $(TEST2_BIN) $(TEST3_BIN) $(TEST4_BIN) $(TEST5_BIN) $(TEST6_BIN) $(TEST7_BIN) $(TEST8_BIN) $(TEST9_BIN) $(TEST10_BIN) $(TEST11_BIN) $(TEST12_BIN) $(TEST13_BIN) $(TEST14_BIN) $(TEST15_BIN) $(TEST16_BIN) $(TEST17_BIN) $(TEST18_BIN) $(TEST19_BIN) $(TEST20_BIN) $(TEST21_BIN) $(TEST22_BIN) $(TEST23_BIN) $(TEST24_BIN) $(TEST25_BIN) $(TEST26_BIN) *.vv *.zupt *.orig
 	rm -rf tests/corpus_bad
 
 amalg:

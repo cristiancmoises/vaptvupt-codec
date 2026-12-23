@@ -79,6 +79,22 @@ zupt extract -o ./vaptvupt-codec-${version} \
 
 This package is a Zupt archive container, not a single raw VaptVupt frame.
 
+### Linux x86-64 CLI
+
+The CLI is built from the Rust crates. Build it statically from the
+extracted, validated source; the target fails if the result is dynamically
+linked and then runs the CLI contract against it:
+
+```sh
+guix shell glibc:static gcc-toolchain -- make static-cli
+python3 tests/rust_cli_parity.py ./vaptvupt-c ./vaptvupt-static
+```
+
+Any toolchain with a static C library works; outside Guix, pass the same
+`make static-cli`. Package `vaptvupt-static` as `vaptvupt` in a `.zupt`
+archive, and record its SHA-256 in `SHA256SUMS`. The C reference CLI
+(`make vaptvupt-c`) is a test oracle, not a release asset.
+
 ## 4. Publish without rewriting history
 
 For a new release, push the signed tag explicitly and fast-forward the

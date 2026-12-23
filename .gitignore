@@ -1,6 +1,7 @@
 # Build artifacts
 /vaptvupt
 /vaptvupt-c
+/vaptvupt-static
 /build_obj/
 /build/
 /rust/xxh64/target/
