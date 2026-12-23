@@ -127,9 +127,11 @@ streaming functions. Use the existing
 `cc -Iinclude app.c build/rust/libvaptvupt_c_api.a -ldl -lpthread -lm`.
 `make install` (honoring `PREFIX` and `DESTDIR`) installs the Rust CLI
 (`./vaptvupt`), `libvaptvupt_c_api.a`, and `include/*.h`.
-The adapter copies successful results from initialized Rust scratch to
-support C destinations allocated with `malloc`. A production cutover
-requires further compatibility and performance qualification.
+C destinations may be uninitialized, as from `malloc`. `vv_decompress`
+zeroes and then decodes into the destination when the frame's block sizes
+fit it; other entry points encode into initialized Rust scratch and copy
+only the result. `make rust-c-suite` runs the C test programs against this
+archive alone.
 The scratch allocation and final copy add memory and runtime costs.
 A preliminary Linux x86-64 measurement used the same `bench/bench_encode.c`
 harness for C and the Rust C adapter, `-O3 -flto` for C and `rustc -O`
