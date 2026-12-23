@@ -2,7 +2,7 @@
  *
  * Read cases "KIND CAPACITY FILE" from stdin, encode FILE with one C
  * entropy coder into a buffer of CAPACITY bytes and print "OK <length>
- * <xxh64 of the output>" or "ERR". tests/rust_entropy_check.rs prints the
+ * <xxh64 of the output>" or "ERR <code>". tests/rust_entropy_check.rs prints the
  * same format for the Rust coders.
  *
  * KIND is A (vva_encode), I (vva_encode4), H (vvh_encode), H4
@@ -43,19 +43,19 @@ int main(void) {
         uint8_t *src = read_file(path, &len);
         uint8_t *dst = malloc(cap ? cap : 1);
         if (!src || !dst) { fprintf(stderr, "cannot read %s\n", path); return 2; }
-        int ok;
+        int rc;
         int off = 0, compat = 0;
-        if (!strcmp(kind, "A")) ok = vva_encode(src, len, dst, cap, &out) == VVA_OK;
-        else if (!strcmp(kind, "I")) ok = vva_encode4(src, len, dst, cap, &out) == VVA_OK;
-        else if (!strcmp(kind, "H")) ok = vvh_encode(src, len, dst, cap, &out) == VVH_OK;
-        else if (!strcmp(kind, "H4")) ok = vvh_encode4(src, len, dst, cap, &out) == VVH_OK;
+        if (!strcmp(kind, "A")) rc = vva_encode(src, len, dst, cap, &out);
+        else if (!strcmp(kind, "I")) rc = vva_encode4(src, len, dst, cap, &out);
+        else if (!strcmp(kind, "H")) rc = vvh_encode(src, len, dst, cap, &out);
+        else if (!strcmp(kind, "H4")) rc = vvh_encode4(src, len, dst, cap, &out);
         else if (sscanf(kind + 1, ":%d:%d", &off, &compat) == 2 && kind[0] == 'S')
-            ok = vva_encode_sequences_compat(src, len, dst, cap, &out, off, compat) == VVA_OK;
+            rc = vva_encode_sequences_compat(src, len, dst, cap, &out, off, compat);
         else if (sscanf(kind + 1, ":%d:%d", &off, &compat) == 2 && kind[0] == 'T')
-            ok = vva_encode_sequences_v2_compat(src, len, dst, cap, &out, off, compat) == VVA_OK;
+            rc = vva_encode_sequences_v2_compat(src, len, dst, cap, &out, off, compat);
         else return 2;
-        if (ok) printf("OK %zu %016" PRIx64 "\n", out, vv_xxh64(dst, out, 0));
-        else printf("ERR\n");
+        if (rc == 0) printf("OK %zu %016" PRIx64 "\n", out, vv_xxh64(dst, out, 0));
+        else printf("ERR %d\n", rc);
         free(src);
         free(dst);
     }

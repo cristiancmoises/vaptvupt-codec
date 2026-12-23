@@ -913,3 +913,179 @@ pub unsafe extern "C" fn vv_copy_match(dst: *mut u8, offset: u32, length: usize)
         }
     }
 }
+
+// vva_bound and vvh_bound from include/vv_ans.h and include/vv_huffman.h.
+fn ans_bound(n: usize) -> usize {
+    n.saturating_mul(15).saturating_add(7) / 8 + 12288 + 16
+}
+
+fn huffman_bound(n: usize) -> usize {
+    n.saturating_mul(15).saturating_add(7) / 8 + 129 + 8
+}
+
+// Every sequence costs at most 92 bits plus its literals, and a sequence
+// needs at least one token byte, so this exceeds any encoded size.
+fn sequence_bound(n: usize) -> usize {
+    n.saturating_mul(16).saturating_add(1 << 16)
+}
+
+// Shared entry for the entropy encoders. Codes beyond `bound` cannot
+// succeed, so capping the private output there leaves results unchanged.
+unsafe fn entropy_encode(
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    dst_len: *mut usize,
+    bound: fn(usize) -> usize,
+    code: impl FnOnce(&[u8], &mut [u8]) -> Result<usize, i32>,
+) -> c_int {
+    if dst_len.is_null() {
+        return PARAM as c_int;
+    }
+    if src_len == 0 {
+        // SAFETY: dst_len is a writable size_t.
+        unsafe { dst_len.write(0) };
+        return 0;
+    }
+    if src.is_null() || dst.is_null() || src_len > MAX_SLICE {
+        return PARAM as c_int;
+    }
+    let cap = dst_cap.min(bound(src_len));
+    let mut output = Scratch(Vec::new());
+    if output.0.try_reserve_exact(cap).is_err() {
+        return NOMEM as c_int;
+    }
+    output.0.resize(cap, 0);
+    // SAFETY: the caller supplies src_len readable bytes.
+    match code(unsafe { input(src, src_len) }, &mut output.0) {
+        Ok(written) => {
+            // SAFETY: written fits cap <= dst_cap; dst_len is writable.
+            unsafe {
+                write_output(&output, written, dst);
+                dst_len.write(written);
+            }
+            0
+        }
+        Err(code) => code,
+    }
+}
+
+fn literal(result: Result<usize, encoder::entropy::Failed>) -> Result<usize, i32> {
+    // The literal coders fail only where C returns VVA_ERR_OVERFLOW.
+    result.map_err(|_| OVERFLOW as i32)
+}
+
+macro_rules! literal_encoder {
+    ($name:ident, $bound:ident, $coder:ident) => {
+        /// # Safety
+        /// src is readable for src_len bytes, dst writable for dst_cap
+        /// bytes and dst_len writable.
+        #[no_mangle]
+        pub unsafe extern "C" fn $name(
+            src: *const u8,
+            src_len: usize,
+            dst: *mut u8,
+            dst_cap: usize,
+            dst_len: *mut usize,
+        ) -> c_int {
+            // SAFETY: forwarded caller contract.
+            unsafe {
+                entropy_encode(src, src_len, dst, dst_cap, dst_len, $bound, |s, d| {
+                    literal(encoder::entropy::$coder(s, d))
+                })
+            }
+        }
+    };
+}
+
+literal_encoder!(vva_encode, ans_bound, ans);
+literal_encoder!(vva_encode4, ans_bound, ans4);
+literal_encoder!(vvh_encode, huffman_bound, huffman);
+literal_encoder!(vvh_encode4, huffman_bound, huffman4);
+
+// C reads a 3-byte offset when off_bytes is 3 and two bytes otherwise, but
+// advances by off_bytes; values other than 2 and 3 are rejected here.
+unsafe fn encode_sequences(
+    tokens: *const u8,
+    tok_len: usize,
+    dst: *mut u8,
+    dst_cap: usize,
+    dst_len: *mut usize,
+    off_bytes: c_int,
+    v2: bool,
+    disable_huf4: c_int,
+) -> c_int {
+    if tok_len != 0 && !matches!(off_bytes, 2 | 3) {
+        return PARAM as c_int;
+    }
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        entropy_encode(
+            tokens,
+            tok_len,
+            dst,
+            dst_cap,
+            dst_len,
+            sequence_bound,
+            |s, d| {
+                encoder::entropy::sequences(s, d, off_bytes as usize, v2, disable_huf4 != 0)
+                    .map_err(encoder::entropy::SeqError::c_code)
+            },
+        )
+    }
+}
+
+macro_rules! sequence_encoder {
+    ($name:ident, $v2:expr) => {
+        /// # Safety
+        /// tokens is readable for tok_len bytes, dst writable for dst_cap
+        /// bytes and dst_len writable.
+        #[no_mangle]
+        pub unsafe extern "C" fn $name(
+            tokens: *const u8,
+            tok_len: usize,
+            dst: *mut u8,
+            dst_cap: usize,
+            dst_len: *mut usize,
+            off_bytes: c_int,
+        ) -> c_int {
+            // SAFETY: forwarded caller contract.
+            unsafe { encode_sequences(tokens, tok_len, dst, dst_cap, dst_len, off_bytes, $v2, 0) }
+        }
+    };
+    ($name:ident, $v2:expr, compat) => {
+        /// # Safety
+        /// tokens is readable for tok_len bytes, dst writable for dst_cap
+        /// bytes and dst_len writable.
+        #[no_mangle]
+        pub unsafe extern "C" fn $name(
+            tokens: *const u8,
+            tok_len: usize,
+            dst: *mut u8,
+            dst_cap: usize,
+            dst_len: *mut usize,
+            off_bytes: c_int,
+            disable_huf4: c_int,
+        ) -> c_int {
+            // SAFETY: forwarded caller contract.
+            unsafe {
+                encode_sequences(
+                    tokens,
+                    tok_len,
+                    dst,
+                    dst_cap,
+                    dst_len,
+                    off_bytes,
+                    $v2,
+                    disable_huf4,
+                )
+            }
+        }
+    };
+}
+
+sequence_encoder!(vva_encode_sequences, false);
+sequence_encoder!(vva_encode_sequences_v2, true);
+sequence_encoder!(vva_encode_sequences_compat, false, compat);
+sequence_encoder!(vva_encode_sequences_v2_compat, true, compat);

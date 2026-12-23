@@ -789,6 +789,35 @@ fn code_table(freq: &[u32; 36]) -> Result<(AnsEncoder, Vec<u8>)> {
     Ok((AnsEncoder::new(&norm), header))
 }
 
+/// Why [`sequences`] failed, following the error codes of
+/// `vva_encode_sequences*`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeqError {
+    /// More than 1 GiB of tokens (`VVA_ERR_PARAM`).
+    Param,
+    /// The token stream does not parse (`VVA_ERR_CORRUPT`).
+    Corrupt,
+    /// A table or the output does not fit (`VVA_ERR_OVERFLOW`).
+    Overflow,
+}
+
+impl SeqError {
+    /// The matching `vva_error_t` value.
+    pub fn c_code(self) -> i32 {
+        match self {
+            Self::Param => -6,
+            Self::Corrupt => -2,
+            Self::Overflow => -4,
+        }
+    }
+}
+
+impl From<Failed> for SeqError {
+    fn from(_: Failed) -> Self {
+        Self::Overflow
+    }
+}
+
 /// `vva_encode_sequences_compat` (`v2` false, tag 'S') and
 /// `vva_encode_sequences_v2_compat` (`v2` true, tag 'T'): code a plain token
 /// stream as literals plus tANS-coded literal-length, offset and
@@ -799,12 +828,12 @@ pub fn sequences(
     offset_bytes: usize,
     v2: bool,
     disable_huf4: bool,
-) -> Result<usize> {
+) -> core::result::Result<usize, SeqError> {
     if tokens.is_empty() {
         return Ok(0);
     }
     if tokens.len() > 1 << 30 {
-        return Err(Failed);
+        return Err(SeqError::Param);
     }
     let min_match = if v2 { 3 } else { 4 };
     let mut ml_base = ML_BASE;
@@ -815,9 +844,10 @@ pub fn sequences(
     }
     let seq_cap = tokens.len() / 3 + tokens.len() / 65535 + 8;
     let mut lits = Vec::new();
-    let seqs = parse_sequences(tokens, offset_bytes, min_match, seq_cap, &mut lits)?;
+    let seqs = parse_sequences(tokens, offset_bytes, min_match, seq_cap, &mut lits)
+        .map_err(|_| SeqError::Corrupt)?;
     if seqs.is_empty() {
-        return Err(Failed);
+        return Err(SeqError::Corrupt);
     }
     let (lit_fmt, lit_enc) = if lits.is_empty() {
         (0, Vec::new())
@@ -911,7 +941,7 @@ pub fn sequences(
         + 4
         + bits.len();
     if total > dst.len() {
-        return Err(Failed);
+        return Err(SeqError::Overflow);
     }
     let le16 = |v: usize| (v as u16).to_le_bytes();
     let le32 = |v: usize| (v as u32).to_le_bytes();

@@ -121,11 +121,19 @@ Fixed in the C encoder:
   compare 5316 frames against C with allocation interception and failure
   injection, canaries, epoch rollover and scratch-clearing checks.
 - Export `vv_xxh64*`, `vv_bcj_x86`, `vv_bcj_arm64`, `vv_bcj_detect`,
-  `vv_copy_fast` and `vv_copy_match` from the Rust C adapter, so it now
-  defines every external function declared in `include/`.
-  `rust-c-api-parity` checks that coverage and runs the C XXH64, BCJ and
-  scalar copy tests against Rust. `test_bcj` gains executable-header
-  detection cases.
+  `vv_copy_fast` and `vv_copy_match` from the Rust C adapter.
+  `rust-c-api-parity` runs the C XXH64, BCJ and scalar copy tests against
+  Rust. `test_bcj` gains executable-header detection cases.
+- Export the entropy encoders of `vv_ans.h` and `vv_huffman.h` from the
+  Rust C adapter: `vva_encode`, `vva_encode4`, `vvh_encode`, `vvh_encode4`
+  and the four `vva_encode_sequences*` variants. The Rust sequence coder
+  now reports C's PARAM, CORRUPT and OVERFLOW codes, and the entropy
+  oracle compares error codes as well as bytes, both against the Rust
+  crate and through the C ABI. The adapter rejects offset widths other
+  than 2 and 3, which C reads inconsistently. `rust-c-api-parity` checks
+  every external function declared in `include/` against the archive;
+  17 entropy decoder entry points and `vva_encode_ctx` remain listed as
+  pending.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

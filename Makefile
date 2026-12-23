@@ -214,6 +214,7 @@ rust-c-api: rust-codec-libs
 
 rust-c-api-parity: rust-c-api $(TARGET)
 	python3 tests/rust_c_api_symbols.py "$(RUST_BUILD)/libvaptvupt_c_api.a"
+	CC="$(CC)" RUSTC="$(RUSTC)" SIMD="$(SIMD)" RUST_C_API_ARCHIVE="$(abspath $(RUST_BUILD)/libvaptvupt_c_api.a)" python3 tests/rust_entropy_parity.py
 	$(CC) $(CFLAGS) $(SIMD_FLAGS) tests/rust_c_api.c $(CORE_SRC) $(LDFLAGS) -o "$(RUST_BUILD)/c-api-oracle"
 	$(CC) $(CFLAGS) tests/rust_c_api.c "$(RUST_BUILD)/libvaptvupt_c_api.a" $(LDFLAGS) $(RUST_C_API_LIBS) -o "$(RUST_BUILD)/c-api-check"
 	"$(RUST_BUILD)/c-api-oracle" > "$(RUST_BUILD)/c-api-c.frames"

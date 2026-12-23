@@ -12,7 +12,8 @@ the stream, truncated offsets and zero offsets. Every case runs at a
 generous capacity, at the exact output length and one byte short; both
 sides must return the same bytes or both fail.
 
-Environment: CC, RUSTC, SIMD (0 or 1), VV_PARITY_SEED.
+Environment: CC, RUSTC, SIMD (0 or 1), VV_PARITY_SEED, and RUST_C_API_ARCHIVE
+to also run the C oracle linked against the Rust C ABI.
 """
 import os
 import random
@@ -45,7 +46,14 @@ def build(tmp):
                for a in ("--extern", f"vaptvupt_{d}={tmp / f'libvaptvupt_{d}.rlib'}")]
     subprocess.run([*rustc, "--edition=2021", "-Dwarnings", "-O", "-L", str(tmp), *externs,
                     ROOT / "tests/rust_entropy_check.rs", "-o", check], check=True)
-    return oracle, entropy, check
+    # With RUST_C_API_ARCHIVE, the same C oracle also runs on the Rust C ABI.
+    archive = os.environ.get("RUST_C_API_ARCHIVE")
+    abi = None
+    if archive:
+        abi = tmp / "entropy_rust_abi"
+        subprocess.run([*cc, *cflags, ROOT / "tests/rust_entropy_oracle.c", archive,
+                        "-ldl", "-lpthread", "-lm", "-o", abi], check=True)
+    return oracle, entropy, check, abi
 
 
 def literal_inputs(rng, data):
@@ -110,7 +118,7 @@ def main():
     rng = random.Random(int(os.environ.get("VV_PARITY_SEED", "20261219")))
     with tempfile.TemporaryDirectory(prefix="vv-rust-entropy-") as directory:
         tmp = Path(directory)
-        encoder, oracle, check = build(tmp)
+        encoder, oracle, check, abi = build(tmp)
         data = corpus(rng)
         base = []
         for name, blob in literal_inputs(rng, data).items():
@@ -154,11 +162,14 @@ def main():
         cases += [(k, cap, tmp / "lit-text4096.bin") for k in ("H4", "A") for cap in (0, 2, 199, 200)]
         c_lines = run(oracle, cases)
         r_lines = run(check, cases)
+        a_lines = run(abi, cases) if abi else r_lines
         tally = Counter()
         failures = []
-        for (kind, cap, path), c, r in zip(cases, c_lines, r_lines):
+        for (kind, cap, path), c, r, a in zip(cases, c_lines, r_lines, a_lines):
             if c != r:
                 failures.append(f"{kind} capacity {cap} {path.name}: C {c!r}, Rust {r!r}")
+            if c != a:
+                failures.append(f"{kind} capacity {cap} {path.name}: C {c!r}, C ABI {a!r}")
             tally[f"{kind.split(':')[0]} {c.split()[0]}"] += 1
         for key in sorted(tally):
             print(f"{tally[key]:7d}  identical {key}")
@@ -167,7 +178,8 @@ def main():
             for line in failures[:40]:
                 print("  " + line, file=sys.stderr)
             return 1
-        print(f"PASS: Rust and C entropy coders agree on {len(cases)} cases")
+        via = " and through the Rust C ABI" if abi else ""
+        print(f"PASS: Rust and C entropy coders agree on {len(cases)} cases{via}")
         return 0
 
 

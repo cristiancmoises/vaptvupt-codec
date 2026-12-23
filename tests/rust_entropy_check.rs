@@ -21,11 +21,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         let mut dst = vec![0u8; cap];
+        // Literal coders fail only where C returns VVA_ERR_OVERFLOW.
+        let literal = |r: Result<usize, entropy::Failed>| r.map_err(|_| -4);
         let result = match kind {
-            "A" => entropy::ans(&src, &mut dst),
-            "I" => entropy::ans4(&src, &mut dst),
-            "H" => entropy::huffman(&src, &mut dst),
-            "H4" => entropy::huffman4(&src, &mut dst),
+            "A" => literal(entropy::ans(&src, &mut dst)),
+            "I" => literal(entropy::ans4(&src, &mut dst)),
+            "H" => literal(entropy::huffman(&src, &mut dst)),
+            "H4" => literal(entropy::huffman4(&src, &mut dst)),
             _ => {
                 let parts: Vec<&str> = kind.split(':').collect();
                 let &[tag @ ("S" | "T"), off, compat] = &parts[..] else {
@@ -35,11 +37,12 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 };
                 entropy::sequences(&src, &mut dst, off, tag == "T", compat == "1")
+                    .map_err(entropy::SeqError::c_code)
             }
         };
         match result {
             Ok(n) => println!("OK {n} {:016x}", vaptvupt_xxh64::hash(&dst[..n], 0)),
-            Err(_) => println!("ERR"),
+            Err(code) => println!("ERR {code}"),
         }
     }
     ExitCode::SUCCESS

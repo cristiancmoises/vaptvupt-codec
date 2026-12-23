@@ -24,9 +24,18 @@ CORE = [
 def main():
     cc = shlex.split(os.environ.get("CC", "cc"))
     archive = Path(os.environ["RUST_C_API_ARCHIVE"]).resolve()
-    exports = re.findall(
-        r'pub (?:unsafe )?extern "C" fn (vv\w+)\(',
-        (ROOT / "rust/c-api/src/lib.rs").read_text(),
+    nm = subprocess.run(
+        ["nm", "-g", "--defined-only", archive],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    exports = sorted(
+        {
+            f[2]
+            for f in (line.split() for line in nm.splitlines())
+            if len(f) == 3 and f[1] == "T" and re.match(r"vv[zah]?_", f[2])
+        }
     )
     # Namespace every C symbol also exported by Rust. The unchanged test
     # calls the reference encoder/decoder in C and the candidate FAST API.
