@@ -21,10 +21,10 @@ extern "C" {
  * VERSION & CONSTANTS
  * ═══════════════════════════════════════════════════════════════ */
 
-#define VV_VERSION_MAJOR  2
-#define VV_VERSION_MINOR  65
-#define VV_VERSION_PATCH  14
-#define VV_VERSION_STRING "2.65.14"
+#define VV_VERSION_MAJOR  3
+#define VV_VERSION_MINOR  0
+#define VV_VERSION_PATCH  0
+#define VV_VERSION_STRING "3.0.0"
 
 #define VV_MAGIC          0x56560100u  /* "VV\x01\x00" */
 #define VV_MAX_BLOCK_SIZE (1u << 20)   /* 1 MB per block */

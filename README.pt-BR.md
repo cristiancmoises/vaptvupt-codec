@@ -1,10 +1,11 @@
 # VaptVupt
 
-Codec de compressão LZ + tANS em C11, sem dependências de runtime de terceiros, com
+Codec de compressão LZ + tANS em Rust, com implementação de referência em C11 e a
+mesma ABI C, sem dependências de runtime de terceiros, com
 formato aberto e decodificadores de referência em Python e JavaScript que
 reproduzem byte a byte a saída padrão do codificador.
 
-**Código-fonte atual: 2.65.14** (branch `v260-master`).
+**Código-fonte atual: 3.0.0** (branch `v260-master`).
 **Última versão com tag e downloads: [v2.65.14](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.14).**
 
 Copyright 2026 Cristian Cezar Moisés. O codec, a CLI, os testes e a
@@ -13,6 +14,16 @@ derivada de XXH64 preserva a licença BSD-2-Clause; consulte `NOTICE`.
 
 Leia também a [documentação técnica em português](DOCUMENTACAO.pt-BR.md) e a
 [documentação normativa em inglês](FORMAT.md). **[English README](README.md)**.
+
+## O que mudou na 3.0.0
+
+O codec agora roda em Rust. `make` gera a CLI em Rust, e a
+`libvaptvupt_c_api.a` oferece todas as funções C declaradas em `include/`,
+então programas C só precisam ser religados. A saída é idêntica byte a byte
+à do codec C, o formato no fio não mudou e o código C continua como oráculo
+de teste (`make vaptvupt-c`). Veja o
+[histórico da 3.0.0](CHANGELOG.md#v300--rust-codec-with-the-c-abi) para o
+porte, os gates de paridade e a velocidade medida em relação ao C.
 
 ## O que mudou na 2.65.14
 

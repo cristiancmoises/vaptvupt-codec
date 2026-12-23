@@ -32,7 +32,7 @@ def transform(binary: Path, source: Path, target: Path, *options: str) -> bytes:
 
 def compare(old: Path, new: Path, rust_tokens=None) -> None:
     check_build(old, "2.65.13")
-    check_build(new, "2.65.14")
+    check_build(new, "3.0.0")
     sizes = (0, 1, 4, 5, 255, 1024, 4095, 4096, 4097, 16384, 65535, 65536, 65537)
     inputs = {
         "random": hashlib.shake_256(b"vv-pages").digest(max(sizes)),
@@ -106,7 +106,7 @@ def compare(old: Path, new: Path, rust_tokens=None) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("old", type=Path, help="trusted 2.65.13 CLI")
-    parser.add_argument("new", type=Path, help="2.65.14 CLI under test")
+    parser.add_argument("new", type=Path, help="3.0.0 C reference CLI under test")
     parser.add_argument("--rust-tokens", type=Path, help="optional trusted Rust token test executable")
     arguments = parser.parse_args()
     compare(arguments.old.resolve(strict=True), arguments.new.resolve(strict=True),

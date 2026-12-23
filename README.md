@@ -2,7 +2,8 @@
 
 **[Português (Brasil)](README.pt-BR.md)**
 
-An LZ + tANS compression codec in C11. No third-party runtime dependencies, an open
+An LZ + tANS compression codec in Rust, with a C11 reference implementation and
+the same C ABI. No third-party runtime dependencies, an open
 wire format with [Python](reference/vv_decoder.py) and
 [JavaScript](reference/vv_decoder.js) decoders that reproduce current/default
 encoder output byte-exactly, and a test suite that gates every release on
@@ -10,12 +11,22 @@ byte-identical output and sanitizer-clean corrupt-input handling. The C decoder
 remains canonical for the full legacy H/A/I/C entropy surface; Python retains
 limited A-tag coverage, while JavaScript intentionally omits legacy tags.
 
-**Current source: 2.65.14** (branch `v260-master`).
+**Current source: 3.0.0** (branch `v260-master`).
 **Latest tagged release and downloads: [v2.65.14](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.14).**
 
 Copyright 2026 Cristian Cezar Moisés. The first-party codec
 library, CLI, tests, and documentation are licensed under Apache-2.0. The
 XXH64-derived implementation retains its BSD-2-Clause notice; see `NOTICE`.
+
+## What's new in 3.0.0
+
+The codec now runs in Rust. `make` builds the Rust CLI, and
+`libvaptvupt_c_api.a` provides every C function declared in `include/`, so
+C programs relink without source changes. Output is byte-identical to the
+C codec, the wire format is unchanged, and the C sources stay as the test
+oracle (`make vaptvupt-c`). See the
+[3.0.0 changelog](CHANGELOG.md#v300--rust-codec-with-the-c-abi) for the port,
+its parity gates and measured speed relative to C.
 
 ## What's new in 2.65.14
 

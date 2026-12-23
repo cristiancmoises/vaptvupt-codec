@@ -2,11 +2,20 @@
 
 All notable changes to VaptVupt are documented in this file.
 
-## 3.0.0 — In development
+## v3.0.0 — Rust codec with the C ABI
 
-The Rust port proceeds module by module. Each module must match the C
-codec byte for byte before it replaces C code; the C library and its ABI
-remain the supported interface until the port is complete.
+The codec is implemented in Rust. `make` builds the Rust CLI
+(`./vaptvupt`), and `rust/c-api` builds `libvaptvupt_c_api.a`, which defines
+every external function declared in `include/`. The wire format is
+unchanged: every Rust module matches the C codec byte for byte, including
+error codes, and frames from earlier releases decode as before.
+
+The C sources remain as the reference oracle (`make vaptvupt-c`) for the
+parity gates and the C test suite. Building the default target now needs
+`rustc` 1.80 or later. The Rust CLI encodes `-T 0` and `-T N` with `N > 1`
+as independent 4 MiB frames sequentially, like the default C build;
+C's optional threaded build (`-DVV_ENABLE_THREADS`) has no Rust
+counterpart yet. `make static-cli` builds the static Linux release CLI.
 
 Fixed in the C encoder:
 

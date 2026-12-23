@@ -1,6 +1,6 @@
 [package]
 name = "vaptvupt-rust"
-version = "3.0.0-dev"
+version = "3.0.0"
 edition = "2021"
 rust-version = "1.80"
 license = "Apache-2.0"
