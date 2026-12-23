@@ -163,6 +163,14 @@ Fixed in the C encoder:
   in the entropy parity gate. The Rust C adapter now defines all 56
   external functions declared in `include/`, and the symbol check no
   longer carries a pending list.
+- Speed up the Rust decoder. Short literal runs and matches use 16-byte
+  wild copies inside the block, matches with offsets of 8-15 copy 8 bytes
+  at a time, the bit reader keeps a 64-bit accumulator like C, and
+  4-stream Huffman decodes its lanes in fixed order. Wild copies in SEQ
+  blocks stay below the staged, unread literals. Steady-state decode of a
+  1.3 MB text and a 1.9 MB ELF file on one x86-64 laptop, against C built
+  with AVX2: FAST went from 38-45% to 72-79% of C, balanced from 51-55% to
+  69-75%.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,

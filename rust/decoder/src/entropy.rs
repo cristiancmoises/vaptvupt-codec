@@ -46,49 +46,83 @@ const LL_EXTRA: [u8; SEQ_CODES] = [
 ];
 
 /// LSB-first bit reader over one stream. Reads past the end return zero
-/// bits, matching the C readers' zero-filled accumulators.
+/// bits, matching the C readers' zero-filled accumulators. Like C, it keeps
+/// a 64-bit accumulator and refills it a whole byte at a time.
 pub(crate) struct Bits<'a> {
     data: &'a [u8],
-    pos: usize,
+    /// The next byte to load into `acc`.
+    next: usize,
+    acc: u64,
+    /// Valid bits in `acc`; above them it holds zeros.
+    count: u32,
+    /// Bits consumed so far, including zero bits past the end.
+    used: usize,
 }
 
 impl<'a> Bits<'a> {
     pub(crate) fn new(data: &'a [u8]) -> Self {
-        Bits { data, pos: 0 }
+        Bits {
+            data,
+            next: 0,
+            acc: 0,
+            count: 0,
+            used: 0,
+        }
+    }
+
+    /// Top the accumulator up to at least 56 bits while input remains.
+    #[inline(always)]
+    fn refill(&mut self) {
+        if let Some(chunk) = self.data.get(self.next..self.next + 8) {
+            let word = u64::from_le_bytes(chunk.try_into().expect("8-byte chunk"));
+            let bytes = (63 - self.count) >> 3;
+            let bits = bytes * 8;
+            self.acc |= (word & ((1u64 << bits) - 1)) << self.count;
+            self.next += bytes as usize;
+            self.count += bits;
+        } else {
+            while self.count <= 56 && self.next < self.data.len() {
+                self.acc |= u64::from(self.data[self.next]) << self.count;
+                self.next += 1;
+                self.count += 8;
+            }
+        }
     }
 
     /// The next `n` (at most 25) bits without consuming them.
-    fn peek(&self, n: u32) -> u32 {
-        let byte = self.pos >> 3;
-        let word = match self.data.get(byte..byte + 8) {
-            Some(bytes) => <[u8; 8]>::try_from(bytes).map_or(0, u64::from_le_bytes),
-            None => {
-                // Near the end: zero-fill the missing bytes.
-                let mut bytes = [0u8; 8];
-                let tail = self.data.get(byte..).unwrap_or(&[]);
-                bytes[..tail.len()].copy_from_slice(tail);
-                u64::from_le_bytes(bytes)
-            }
-        };
-        ((word >> (self.pos & 7)) & ((1u64 << n) - 1)) as u32
+    #[inline(always)]
+    fn peek(&mut self, n: u32) -> u32 {
+        if self.count < n {
+            self.refill();
+        }
+        (self.acc & ((1u64 << n) - 1)) as u32
     }
 
+    /// Drop `n` (at most 25) bits; past the end they are zeros.
+    #[inline(always)]
+    fn consume(&mut self, n: u32) {
+        self.acc >>= n;
+        self.count = self.count.saturating_sub(n);
+        self.used += n as usize;
+    }
+
+    #[inline(always)]
     pub(crate) fn read(&mut self, n: u32) -> u32 {
         let v = self.peek(n);
-        self.pos += n as usize;
+        self.consume(n);
         v
     }
 
     /// Bits that remain in the stream itself.
     fn available(&self) -> usize {
-        (self.data.len() * 8).saturating_sub(self.pos)
+        (self.data.len() * 8).saturating_sub(self.used)
     }
 
     /// Whole bytes holding the bits read so far, at most the stream length.
     /// The C readers report the same count: bytes loaded minus whole bytes
     /// still unread in the accumulator.
     pub(crate) fn consumed(&self) -> usize {
-        self.pos.div_ceil(8).min(self.data.len())
+        self.used.div_ceil(8).min(self.data.len())
     }
 }
 
@@ -372,6 +406,7 @@ impl Huffman {
     }
 
     /// Decode one symbol whose code bits must all lie inside the stream.
+    #[inline(always)]
     fn decode(&self, bits: &mut Bits) -> Result<u8> {
         let entry = self.fast[bits.peek(HUFF_BITS) as usize];
         let len = u32::from(entry >> 8 & 15);
@@ -379,13 +414,13 @@ impl Huffman {
             if bits.available() < len as usize {
                 return Err(Corrupt);
             }
-            bits.pos += len as usize;
+            bits.consume(len);
             return Ok(entry as u8);
         }
         for &(code, len, sym) in &self.slow[..self.slow_count] {
             let len = u32::from(len);
             if bits.available() >= len as usize && bits.peek(len) == u32::from(code) {
-                bits.pos += len as usize;
+                bits.consume(len);
                 return Ok(sym);
             }
         }
@@ -423,8 +458,16 @@ pub(crate) fn literals_huffman4(src: &[u8], out: &mut [u8]) -> Result<usize> {
     let (b, rest) = rest.split_at(s1);
     let (c, d) = rest.split_at(s2);
     let mut lanes = [Bits::new(a), Bits::new(b), Bits::new(c), Bits::new(d)];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = table.decode(&mut lanes[i & 3])?;
+    let mut quads = out.chunks_exact_mut(4);
+    for quad in &mut quads {
+        let [l0, l1, l2, l3] = &mut lanes;
+        quad[0] = table.decode(l0)?;
+        quad[1] = table.decode(l1)?;
+        quad[2] = table.decode(l2)?;
+        quad[3] = table.decode(l3)?;
+    }
+    for (byte, lane) in quads.into_remainder().iter_mut().zip(&mut lanes) {
+        *byte = table.decode(lane)?;
     }
     Ok(src.len())
 }
@@ -541,7 +584,14 @@ pub fn decode_sequences(
             return Err(Overflow);
         }
         let from = lit_start + lit_pos;
-        frame.copy_within(from..from + litlen, op);
+        // One 16-byte move for a short run, when it cannot reach the unread
+        // literals it is copied from.
+        let gap = from.checked_sub(op).unwrap_or(0);
+        if litlen <= crate::WILD && gap >= crate::WILD && frame.len() - from >= crate::WILD {
+            frame.copy_within(from..from + crate::WILD, op);
+        } else {
+            frame.copy_within(from..from + litlen, op);
+        }
         op += litlen;
         lit_pos += litlen;
         if matches >= match_count {
@@ -569,7 +619,15 @@ pub fn decode_sequences(
         if length > frame.len() - op {
             return Err(Overflow);
         }
-        crate::copy_match(frame, op, offset, length);
+        // Wild copies stay below the unread literals; valid input never
+        // reaches them, because the output left equals the literals and
+        // matches left.
+        let unread = lit_start + lit_pos;
+        if op + length <= unread {
+            crate::copy_match(&mut frame[..unread], op, offset, length);
+        } else {
+            crate::copy_match(frame, op, offset, length);
+        }
         op += length;
         matches += 1;
     }

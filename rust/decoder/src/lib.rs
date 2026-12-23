@@ -428,21 +428,51 @@ fn extension(input: &mut &[u8]) -> Result<usize, Error> {
 }
 
 /// Copy `len` bytes from `distance` back, allowing overlap (`distance < len`).
-fn copy_match(out: &mut [u8], pos: usize, distance: usize, len: usize) {
+pub(crate) fn copy_match(out: &mut [u8], pos: usize, distance: usize, len: usize) {
     let src = pos - distance;
-    if distance >= len {
+    // Wild copies may write up to WILD - 1 bytes past the match. Those bytes
+    // lie inside the block and are rewritten by the next literal run or
+    // match, because output is produced strictly in order.
+    let room = out.len() - pos;
+    if distance >= WILD && room >= len + WILD {
+        // Each 16-byte step reads only bytes that are already final.
+        let mut done = 0;
+        while done < len {
+            out.copy_within(src + done..src + done + WILD, pos + done);
+            done += WILD;
+        }
+    } else if distance >= 8 && room >= len + 8 {
+        let mut done = 0;
+        while done < len {
+            let chunk: [u8; 8] = out[src + done..src + done + 8].try_into().expect("8 bytes");
+            out[pos + done..pos + done + 8].copy_from_slice(&chunk);
+            done += 8;
+        }
+    } else if distance >= len {
         out.copy_within(src..src + len, pos);
     } else if distance == 1 {
         let b = out[src];
         out[pos..pos + len].fill(b);
     } else {
-        // Each step copies at most `distance` already-written bytes.
-        let mut done = 0;
-        while done < len {
-            let n = distance.min(len - done);
-            out.copy_within(src + done..src + done + n, pos + done);
-            done += n;
+        // Overlapping: each byte may depend on one written in this call.
+        for i in 0..len {
+            out[pos + i] = out[src + i];
         }
+    }
+}
+
+/// Bytes a wild copy may move at once.
+pub(crate) const WILD: usize = 16;
+
+/// Copy a literal run, as one 16-byte move when it is short and both
+/// buffers have room; the extra bytes are rewritten later, as in
+/// [`copy_match`].
+#[inline(always)]
+fn copy_literals(out: &mut [u8], pos: usize, src: &[u8], len: usize) {
+    if len <= WILD && src.len() >= WILD && out.len() - pos >= WILD {
+        out[pos..pos + WILD].copy_from_slice(&src[..WILD]);
+    } else {
+        out[pos..pos + len].copy_from_slice(&src[..len]);
     }
 }
 
@@ -471,7 +501,7 @@ fn decode_tokens(
         if literals > frame.len() - pos {
             return Err(Error::Overflow);
         }
-        frame[pos..pos + literals].copy_from_slice(&source[..literals]);
+        copy_literals(frame, pos, source, literals);
         match &mut stripped {
             Some(rest) => *rest = &rest[literals..],
             None => tokens = &tokens[literals..],
