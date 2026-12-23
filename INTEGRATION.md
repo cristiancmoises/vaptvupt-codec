@@ -125,6 +125,8 @@ and the `vv_cstream_*`/`vv_dstream_*`
 streaming functions. Use the existing
 `vaptvupt.h` and `vaptvupt_api.h` declarations. For example, link with
 `cc -Iinclude app.c build/rust/libvaptvupt_c_api.a -ldl -lpthread -lm`.
+`make install` (honoring `PREFIX` and `DESTDIR`) installs the Rust CLI
+(`./vaptvupt`), `libvaptvupt_c_api.a`, and `include/*.h`.
 The adapter copies successful results from initialized Rust scratch to
 support C destinations allocated with `malloc`. A production cutover
 requires further compatibility and performance qualification.

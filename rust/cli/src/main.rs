@@ -17,13 +17,13 @@ const MIB: f64 = (1 << 20) as f64;
 
 fn usage() {
     eprintln!(
-        "VaptVupt {} — Rust development CLI
+        "VaptVupt {}
 
 Usage:
-  vaptvupt-rust -c [-m mode] [-T N] [-o output] input  Compress
-  vaptvupt-rust -d [-o output] input.zupt             Decompress
-  vaptvupt-rust -t input.zupt                         Test integrity
-  vaptvupt-rust -b input                              Benchmark
+  vaptvupt -c [-m mode] [-T N] [-o output] input  Compress
+  vaptvupt -d [-o output] input.zupt             Decompress
+  vaptvupt -t input.zupt                         Test integrity
+  vaptvupt -b input                              Benchmark
 
 Options:
   -m mode        fast, balanced (default), extreme
