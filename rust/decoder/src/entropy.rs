@@ -45,6 +45,35 @@ const LL_EXTRA: [u8; SEQ_CODES] = [
     13, 14, 14, 13, 12, 12,
 ];
 
+/// A code table extended to every `u8`, so indexing by a decoded symbol
+/// needs no bounds check. Table symbols are validated to lie below
+/// [`SEQ_CODES`] when the block header is read, so the padding is unused.
+const fn by_symbol(table: [u32; SEQ_CODES]) -> [u32; SYMBOLS] {
+    let mut out = [0; SYMBOLS];
+    let mut i = 0;
+    while i < SEQ_CODES {
+        out[i] = table[i];
+        i += 1;
+    }
+    out
+}
+
+const fn widen(table: [u8; SEQ_CODES]) -> [u32; SEQ_CODES] {
+    let mut out = [0; SEQ_CODES];
+    let mut i = 0;
+    while i < SEQ_CODES {
+        out[i] = table[i] as u32;
+        i += 1;
+    }
+    out
+}
+
+static LL_BASE_ALL: [u32; SYMBOLS] = by_symbol(LL_BASE);
+static LL_EXTRA_ALL: [u32; SYMBOLS] = by_symbol(widen(LL_EXTRA));
+static ML_BASE_ALL: [u32; SYMBOLS] = by_symbol(ML_BASE);
+static ML_BASE_V2_ALL: [u32; SYMBOLS] = by_symbol(ML_BASE_V2);
+static ML_EXTRA_ALL: [u32; SYMBOLS] = by_symbol(widen(ML_EXTRA));
+
 /// LSB-first bit reader over one stream. Reads past the end return zero
 /// bits, matching the C readers' zero-filled accumulators. Like C, it keeps
 /// a 64-bit accumulator and refills it a whole byte at a time.
@@ -53,10 +82,9 @@ pub(crate) struct Bits<'a> {
     /// The next byte to load into `acc`.
     next: usize,
     acc: u64,
-    /// Valid bits in `acc`; above them it holds zeros.
+    /// Valid bits in `acc`; above them it holds zeros. Reads past the end
+    /// only happen once every byte is loaded, and then leave it at zero.
     count: u32,
-    /// Bits consumed so far, including zero bits past the end.
-    used: usize,
 }
 
 impl<'a> Bits<'a> {
@@ -66,7 +94,6 @@ impl<'a> Bits<'a> {
             next: 0,
             acc: 0,
             count: 0,
-            used: 0,
         }
     }
 
@@ -89,6 +116,13 @@ impl<'a> Bits<'a> {
         }
     }
 
+    /// Whether a refill would load a whole 8-byte word, leaving at least
+    /// 56 bits in the accumulator.
+    #[inline(always)]
+    fn can_bulk(&self) -> bool {
+        self.next + 8 <= self.data.len()
+    }
+
     /// The next `n` (at most 25) bits without consuming them.
     #[inline(always)]
     fn peek(&mut self, n: u32) -> u32 {
@@ -103,7 +137,6 @@ impl<'a> Bits<'a> {
     fn consume(&mut self, n: u32) {
         self.acc >>= n;
         self.count = self.count.saturating_sub(n);
-        self.used += n as usize;
     }
 
     #[inline(always)]
@@ -113,16 +146,17 @@ impl<'a> Bits<'a> {
         v
     }
 
-    /// Bits that remain in the stream itself.
+    /// Bits of the stream not yet consumed.
+    #[cfg(test)]
     fn available(&self) -> usize {
-        (self.data.len() * 8).saturating_sub(self.used)
+        (self.data.len() - self.next) * 8 + self.count as usize
     }
 
     /// Whole bytes holding the bits read so far, at most the stream length.
     /// The C readers report the same count: bytes loaded minus whole bytes
     /// still unread in the accumulator.
     pub(crate) fn consumed(&self) -> usize {
-        self.used.div_ceil(8).min(self.data.len())
+        (self.next * 8 - self.count as usize).div_ceil(8)
     }
 }
 
@@ -405,13 +439,44 @@ impl Huffman {
         Ok((table, size))
     }
 
+    /// One symbol from an accumulator known to hold at least 15 bits, so
+    /// no refill or length check is needed (`DEC_ONE_NR` in C).
+    #[inline(always)]
+    fn step(&self, acc: &mut u64, count: &mut u32) -> Result<u8> {
+        let entry = self.fast[(*acc & ((1 << HUFF_BITS) - 1)) as usize];
+        let len = u32::from(entry >> 8 & 15);
+        if len > 0 {
+            *acc >>= len;
+            *count -= len;
+            return Ok(entry as u8);
+        }
+        self.slow_step(acc, count)
+    }
+
+    /// Codes longer than the 12-bit lookup, scanned in order.
+    #[cold]
+    #[inline(never)]
+    fn slow_step(&self, acc: &mut u64, count: &mut u32) -> Result<u8> {
+        for &(code, len, sym) in &self.slow[..self.slow_count] {
+            let len = u32::from(len);
+            if (*acc & ((1u64 << len) - 1)) as u32 == u32::from(code) {
+                *acc >>= len;
+                *count -= len;
+                return Ok(sym);
+            }
+        }
+        Err(Corrupt)
+    }
+
     /// Decode one symbol whose code bits must all lie inside the stream.
     #[inline(always)]
     fn decode(&self, bits: &mut Bits) -> Result<u8> {
         let entry = self.fast[bits.peek(HUFF_BITS) as usize];
         let len = u32::from(entry >> 8 & 15);
         if len > 0 {
-            if bits.available() < len as usize {
+            // The 12-bit peek refilled whenever fewer bits were loaded, so
+            // a short accumulator means the stream itself is exhausted.
+            if bits.count < len {
                 return Err(Corrupt);
             }
             bits.consume(len);
@@ -419,7 +484,7 @@ impl Huffman {
         }
         for &(code, len, sym) in &self.slow[..self.slow_count] {
             let len = u32::from(len);
-            if bits.available() >= len as usize && bits.peek(len) == u32::from(code) {
+            if bits.peek(len) == u32::from(code) && bits.count >= len {
                 bits.consume(len);
                 return Ok(sym);
             }
@@ -458,16 +523,34 @@ pub(crate) fn literals_huffman4(src: &[u8], out: &mut [u8]) -> Result<usize> {
     let (b, rest) = rest.split_at(s1);
     let (c, d) = rest.split_at(s2);
     let mut lanes = [Bits::new(a), Bits::new(b), Bits::new(c), Bits::new(d)];
-    let mut quads = out.chunks_exact_mut(4);
-    for quad in &mut quads {
-        let [l0, l1, l2, l3] = &mut lanes;
-        quad[0] = table.decode(l0)?;
-        quad[1] = table.decode(l1)?;
-        quad[2] = table.decode(l2)?;
-        quad[3] = table.decode(l3)?;
+    // As in C: when every lane can load a whole word, one refill per lane
+    // leaves at least 56 bits, enough for three symbols of at most 15 bits,
+    // so each round decodes 12 symbols without per-symbol refill checks.
+    // Lanes are independent, so the decoded bytes are unchanged.
+    let whole = out.len() & !3;
+    let mut done = 0;
+    let [l0, l1, l2, l3] = &mut lanes;
+    while done + 12 <= whole && l0.can_bulk() && l1.can_bulk() && l2.can_bulk() && l3.can_bulk() {
+        l0.refill();
+        l1.refill();
+        l2.refill();
+        l3.refill();
+        // Keep the four accumulators in registers for the round.
+        let (mut a0, mut a1, mut a2, mut a3) = (l0.acc, l1.acc, l2.acc, l3.acc);
+        let (mut c0, mut c1, mut c2, mut c3) = (l0.count, l1.count, l2.count, l3.count);
+        let round: &mut [u8; 12] = (&mut out[done..done + 12]).try_into().expect("12 bytes");
+        for k in 0..3 {
+            round[4 * k] = table.step(&mut a0, &mut c0)?;
+            round[4 * k + 1] = table.step(&mut a1, &mut c1)?;
+            round[4 * k + 2] = table.step(&mut a2, &mut c2)?;
+            round[4 * k + 3] = table.step(&mut a3, &mut c3)?;
+        }
+        (l0.acc, l1.acc, l2.acc, l3.acc) = (a0, a1, a2, a3);
+        (l0.count, l1.count, l2.count, l3.count) = (c0, c1, c2, c3);
+        done += 12;
     }
-    for (byte, lane) in quads.into_remainder().iter_mut().zip(&mut lanes) {
-        *byte = table.decode(lane)?;
+    for (i, byte) in out.iter_mut().enumerate().skip(done) {
+        *byte = table.decode(&mut lanes[i & 3])?;
     }
     Ok(src.len())
 }
@@ -558,7 +641,7 @@ pub fn decode_sequences(
         build_ans(norm_of, &mut of);
         build_ans(norm_ml, &mut ml);
     }
-    let ml_base = if v2 { &ML_BASE_V2 } else { &ML_BASE };
+    let ml_base = if v2 { &ML_BASE_V2_ALL } else { &ML_BASE_ALL };
 
     let mut bits = Bits::new(stream);
     let mut op = start;
@@ -576,7 +659,7 @@ pub fn decode_sequences(
         let e = ll[state_ll & mask];
         state_ll = usize::from(e.baseline) + bits.read(u32::from(e.nbits)) as usize;
         let code = usize::from(e.symbol);
-        let litlen = (LL_BASE[code] + bits.read(u32::from(LL_EXTRA[code]))) as usize;
+        let litlen = (LL_BASE_ALL[code] + bits.read(LL_EXTRA_ALL[code])) as usize;
         if litlen > total_lits - lit_pos {
             return Err(Corrupt);
         }
@@ -588,7 +671,9 @@ pub fn decode_sequences(
         // literals it is copied from.
         let gap = from.checked_sub(op).unwrap_or(0);
         if litlen <= crate::WILD && gap >= crate::WILD && frame.len() - from >= crate::WILD {
-            frame.copy_within(from..from + crate::WILD, op);
+            // The gap keeps the 16 destination bytes below the source.
+            let (head, tail) = frame.split_at_mut(from);
+            head[op..op + crate::WILD].copy_from_slice(&tail[..crate::WILD]);
         } else {
             frame.copy_within(from..from + litlen, op);
         }
@@ -612,7 +697,7 @@ pub fn decode_sequences(
         let e = ml[state_ml & mask];
         state_ml = usize::from(e.baseline) + bits.read(u32::from(e.nbits)) as usize;
         let code = usize::from(e.symbol);
-        let length = (ml_base[code] + bits.read(u32::from(ML_EXTRA[code]))) as usize;
+        let length = (ml_base[code] + bits.read(ML_EXTRA_ALL[code])) as usize;
         if offset == 0 || offset > max_offset || offset > op {
             return Err(Corrupt);
         }

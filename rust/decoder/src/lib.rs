@@ -428,17 +428,27 @@ fn extension(input: &mut &[u8]) -> Result<usize, Error> {
 }
 
 /// Copy `len` bytes from `distance` back, allowing overlap (`distance < len`).
+#[inline(always)]
 pub(crate) fn copy_match(out: &mut [u8], pos: usize, distance: usize, len: usize) {
     let src = pos - distance;
     // Wild copies may write up to WILD - 1 bytes past the match. Those bytes
     // lie inside the block and are rewritten by the next literal run or
     // match, because output is produced strictly in order.
     let room = out.len() - pos;
-    if distance >= WILD && room >= len + WILD {
-        // Each 16-byte step reads only bytes that are already final.
+    if distance >= 2 * WILD && room >= len + 2 * WILD {
         let mut done = 0;
         while done < len {
-            out.copy_within(src + done..src + done + WILD, pos + done);
+            let (head, tail) = out.split_at_mut(pos + done);
+            tail[..2 * WILD].copy_from_slice(&head[src + done..src + done + 2 * WILD]);
+            done += 2 * WILD;
+        }
+    } else if distance >= WILD && room >= len + WILD {
+        // Each 16-byte step reads only bytes that are already final, and
+        // its source ends at or before its destination.
+        let mut done = 0;
+        while done < len {
+            let (head, tail) = out.split_at_mut(pos + done);
+            tail[..WILD].copy_from_slice(&head[src + done..src + done + WILD]);
             done += WILD;
         }
     } else if distance >= 8 && room >= len + 8 {
@@ -513,10 +523,11 @@ fn decode_tokens(
         }
 
         let raw = take(&mut tokens, window.offset_bytes)?;
-        let distance = raw
-            .iter()
-            .rev()
-            .fold(0usize, |acc, &b| acc << 8 | usize::from(b));
+        let distance = match *raw {
+            [a, b] => usize::from(u16::from_le_bytes([a, b])),
+            [a, b, c] => usize::from(a) | usize::from(b) << 8 | usize::from(c) << 16,
+            _ => unreachable!("offsets are 2 or 3 bytes"),
+        };
         let mut length = usize::from(token & 15) + MIN_MATCH;
         if token & 15 == 15 {
             length += extension(&mut tokens)?;

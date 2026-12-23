@@ -171,6 +171,14 @@ Fixed in the C encoder:
   1.3 MB text and a 1.9 MB ELF file on one x86-64 laptop, against C built
   with AVX2: FAST went from 38-45% to 72-79% of C, balanced from 51-55% to
   69-75%.
+- Speed up Rust entropy decoding further. 4-stream Huffman refills each
+  lane once per 12-symbol round and keeps the four accumulators in
+  registers, as C's hoisted-refill loop does; long codes take a cold
+  path. Sequence codes index tables padded to 256 entries, short copies
+  move 16 or 32 bytes inline without `memmove`, and offsets are read
+  with a fixed width. On the same files, plus 3 MB of base64 text, Rust
+  now decodes at 82-97% of C in FAST mode and 85-99% in balanced and
+  extreme mode.
 - `make rust-decoder-parity` compresses seeded inputs with the C CLI in
   all modes, three window sizes, multi-frame output and both BCJ filters,
   then compares Rust and `vv_decompress_flags` on valid, short-output,
