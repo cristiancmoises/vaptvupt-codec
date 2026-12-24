@@ -1,12 +1,57 @@
 # VaptVupt Security Posture
 
-**Document version**: 2.16 (v2.65.12)
-**Codebase audited**: v2.65.12 release delta, subject to the evidence scope below
+**Document version**: 2.17 (v3.0.0)
+**Codebase audited**: v3.0.0 Rust codec, subject to the evidence scope below
 **License**: Apache-2.0 for first-party work; BSD-2-Clause for the XXH64-derived file
 **Intended deployment**: Embedded codec library inside VaptVupt secure backup tool
 **Companion crypto library**: libpqvaptvupt v0.5.1 (post-quantum sealed-box)
 
 ---
+
+## v3.0.0: the Rust codec
+
+v3.0.0 replaces the shipped implementation with Rust (`rust/`). The wire
+format and the C ABI are unchanged; the C sources remain as the reference
+oracle. The decoder, encoder, XXH64, token and CLI crates declare
+`#![forbid(unsafe_code)]`. `unsafe` is confined to the C adapter
+(`rust/c-api`), which turns C pointers and lengths into Rust slices after
+checking NULL, alignment, length limits and overlap rules, and documents
+each block with a `SAFETY` comment. Output buffers that C may leave
+uninitialized are zeroed or filled from initialized Rust storage before Rust
+borrows them, and guard bytes after them are left untouched.
+
+Evidence for v3.0.0:
+
+- Byte parity with C, including error codes, across the encoder (6000
+  cases), entropy coders (1185), frame decoder (120735 corrupt-frame cases),
+  literal decoders (4198 ABI variants) and sequence decoders (3744).
+- The C test programs (24, plus the entropy-workspace test with allocation
+  failure injection) linked against the Rust archive alone
+  (`make rust-c-suite`), and the full `make test`.
+- Coverage-guided differential fuzzing of the Rust C ABI against the C
+  codec (`tests/rust_fuzz.py`): the C side runs under ASan and UBSan, the
+  Rust side with overflow checks and debug assertions, and every decode and
+  encode must return the same code and bytes with intact guard bytes.
+  On 2026-12-23 two runs totalling 1562 s executed 85585 inputs and ended with 2033 covered edges and a 729-input corpus, with no divergence, guard violation, sanitizer report or panic.
+- GitHub CI on the release commit: GCC and Clang builds on Ubuntu, Arch and
+  Fedora, ASan + UBSan, libFuzzer smoke runs, the frozen wire-format sizes,
+  and Rust 1.80 and stable parity.
+
+Known issue — allocation failure. Rust's standard allocation failure
+handling aborts the process. The OOM sweep (`tests/oom_sweep.sh`) on the Rust
+library behind the C front end handled every decompression allocation
+failure cleanly but aborted at 4 of 26 compression allocation points, inside
+the sequence entropy coder; C returns `VV_ERR_NOMEM` there. The Rust CLI
+also aborts on most injected failures, and a failure of one allocation in
+glibc's `pthread_getattr_np`, which the Rust runtime calls before `main`,
+crashes inside glibc. Callers that must survive allocation failure in
+`vv_compress` should impose memory limits and treat termination as a
+failure, or use the C reference build until the encoder's allocations are
+made fallible. Decoding is not affected.
+
+Not covered: Rust code is not instrumented by ASan on stable Rust, and no
+Miri run is claimed. The CBMC and Frama-C results below concern the C
+sources. No external audit of the Rust code has been performed.
 
 ## v2.65.12 scope and kernel-port limitations
 

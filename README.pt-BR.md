@@ -6,7 +6,7 @@ formato aberto e decodificadores de referência em Python e JavaScript que
 reproduzem byte a byte a saída padrão do codificador.
 
 **Código-fonte atual: 3.0.0** (branch `v260-master`).
-**Última versão com tag e downloads: [v2.65.14](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.14).**
+**Última versão com tag e downloads: [v3.0.0](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v3.0.0).**
 
 Copyright 2026 Cristian Cezar Moisés. O codec, a CLI, os testes e a
 documentação de autoria própria são licenciados sob Apache-2.0. A implementação
@@ -24,6 +24,13 @@ então programas C só precisam ser religados. A saída é idêntica byte a byte
 de teste (`make vaptvupt-c`). Veja o
 [histórico da 3.0.0](CHANGELOG.md#v300--rust-codec-with-the-c-abi) para o
 porte, os gates de paridade e a velocidade medida em relação ao C.
+
+A seção [Velocidade do Rust e do C](#velocidade-do-rust-e-do-c-v300) compara
+os dois backends com os mesmos programas C, e o [SECURITY.md](SECURITY.md)
+descreve os gates de paridade e o fuzzing diferencial do Rust contra o C
+(sob ASan e UBSan, 85 mil entradas sem divergência). Problema conhecido: uma
+falha de alocação encerra o processo em partes do codificador e da CLI em
+Rust, onde o C retorna um erro; a decodificação não é afetada.
 
 ## O que mudou na 2.65.14
 
@@ -65,7 +72,95 @@ compilações confiáveis, execute
 `python3 tests/version_parity.py /caminho/2.65.13/vaptvupt ./vaptvupt`.
 O teste compara 201 pares de quadros e lê cada saída com as duas versões.
 
-### Contextos reutilizados com texto de 4 KiB (2.65.14 em desenvolvimento, 18/12/2026)
+### Velocidade do Rust e do C (v3.0.0)
+
+O codec em Rust gera os mesmos bytes que o C, então a comparação é de
+velocidade. O `bench/compare_backends.py` liga os mesmos programas C uma vez
+ao código C e outra ao arquivo Rust, e gera estas tabelas a partir do seu
+JSON. A primeira tabela mede arquivos inteiros do corpus Silesia com
+`vv_compress` e `vv_decompress`; a segunda roda o
+`bench/bench_page_profile.c` em páginas independentes de 4 KiB, ao lado de
+LZ4 e Zstd.
+
+<!-- compare_backends:begin (gerado por bench/compare_backends.py markdown; não editar) -->
+Measured 2026-12-24 at commit `8237395` on 13th Gen Intel(R) Core(TM) i7-13700HX (CPU 4), Linux 7.4.0; gcc (GCC) 14.3.0; rustc 1.98.1 (48a229cea 2026-09-01) (built from a source tarball). C: -O3 -flto, -mavx2 for vv_simd.c and vv_decoder.c. Rust: rustc -O, staticlib through the C ABI. best of 5 batches of at least 500 ms; one frame per file; default options except mode (XXH64 on).
+
+| File | Mode | Ratio | Rust encode MiB/s | C encode MiB/s | Rust decode MiB/s | C decode MiB/s |
+|---|---|---:|---:|---:|---:|---:|
+| dickens | fast | 1.992 | 79.3 | 99.2 | 1449.9 | 1896.1 |
+| dickens | balanced | 2.503 | 24.9 | 24.4 | 472.7 | 658.0 |
+| dickens | extreme | 2.547 | 18.6 | 18.2 | 471.0 | 678.5 |
+| mozilla | fast | 2.107 | 109.3 | 140.4 | 1779.2 | 1402.7 |
+| mozilla | balanced | 2.663 | 43.9 | 46.8 | 672.5 | 829.4 |
+| mozilla | extreme | 2.993 | 0.7 | 0.7 | 706.0 | 865.2 |
+| mr | fast | 2.036 | 118.5 | 148.1 | 1739.1 | 1688.5 |
+| mr | balanced | 2.727 | 36.4 | 39.0 | 610.1 | 802.9 |
+| mr | extreme | 2.819 | 1.1 | 1.3 | 672.8 | 771.6 |
+| nci | fast | 6.660 | 272.2 | 378.2 | 2888.8 | 2982.3 |
+| nci | balanced | 11.428 | 129.7 | 145.8 | 1400.0 | 1549.4 |
+| nci | extreme | 15.875 | 1.8 | 1.9 | 1612.9 | 1799.3 |
+| ooffice | fast | 1.592 | 76.8 | 90.6 | 1718.5 | 1813.4 |
+| ooffice | balanced | 1.969 | 19.9 | 21.2 | 414.2 | 515.8 |
+| ooffice | extreme | 1.976 | 18.1 | 19.0 | 419.3 | 511.9 |
+| osdb | fast | 2.424 | 129.4 | 155.3 | 2233.1 | 2659.4 |
+| osdb | balanced | 2.874 | 38.5 | 40.3 | 917.5 | 1043.6 |
+| osdb | extreme | 2.961 | 1.2 | 1.3 | 884.6 | 1024.7 |
+| reymont | fast | 2.333 | 99.4 | 124.7 | 1415.6 | 1559.7 |
+| reymont | balanced | 3.366 | 33.6 | 35.6 | 626.0 | 785.7 |
+| reymont | extreme | 3.859 | 1.1 | 1.4 | 726.1 | 832.6 |
+| samba | fast | 3.114 | 164.9 | 205.5 | 2084.7 | 2208.3 |
+| samba | balanced | 4.133 | 65.4 | 68.3 | 864.1 | 1043.4 |
+| samba | extreme | 4.921 | 1.2 | 1.3 | 991.5 | 1126.4 |
+| sao | fast | 1.195 | 64.8 | 76.9 | 1628.9 | 1882.5 |
+| sao | balanced | 1.350 | 16.2 | 16.4 | 444.4 | 604.8 |
+| sao | extreme | 1.356 | 15.1 | 15.2 | 448.2 | 608.6 |
+| webster | fast | 2.519 | 96.4 | 122.4 | 1593.7 | 1893.6 |
+| webster | balanced | 3.466 | 35.2 | 38.7 | 666.2 | 802.6 |
+| webster | extreme | 4.042 | 0.6 | 0.7 | 767.2 | 828.0 |
+| x-ray | fast | 1.097 | 129.5 | 154.7 | 3024.3 | 3877.2 |
+| x-ray | balanced | 1.394 | 16.1 | 17.4 | 313.4 | 414.6 |
+| x-ray | extreme | 1.395 | 15.9 | 17.3 | 308.5 | 413.1 |
+| xml | fast | 5.252 | 225.8 | 276.5 | 2462.5 | 2648.3 |
+| xml | balanced | 8.130 | 98.4 | 103.8 | 1307.6 | 1414.0 |
+| xml | extreme | 9.820 | 2.0 | 2.2 | 1501.1 | 1620.4 |
+
+bench_page_profile.c, 4 KiB pages, --pages 8, median of batches; checksums off; LZ4 raw blocks.
+
+| Codec | Backend | Fixture | Mean bytes | Encode MiB/s | Decode MiB/s |
+|---|---|---|---:|---:|---:|
+| VaptVupt FAST context | Rust | text | 1419.0 | 152.3 | 1704.0 |
+| VaptVupt FAST context | C | text | 1419.0 | 205.9 | 1662.5 |
+| LZ4 | — | text | 1664.1 | 788.1 | 3488.0 |
+| Zstd level 1 | — | text | 828.5 | 223.8 | 742.8 |
+| Zstd level 3 | — | text | 781.9 | 270.7 | 1018.2 |
+| Zstd level 9 | — | text | 699.6 | 28.9 | 1071.7 |
+| VaptVupt FAST context | Rust | records | 2191.9 | 175.2 | 6077.1 |
+| VaptVupt FAST context | C | records | 2191.9 | 206.5 | 6415.4 |
+| LZ4 | — | records | 2164.2 | 991.1 | 13760.0 |
+| Zstd level 1 | — | records | 1758.8 | 307.9 | 3064.5 |
+| Zstd level 3 | — | records | 1758.8 | 252.9 | 3059.4 |
+| Zstd level 9 | — | records | 1757.8 | 77.8 | 3073.8 |
+| VaptVupt FAST context | Rust | random | 4116.0 | 806.6 | 55043.2 |
+| VaptVupt FAST context | C | random | 4116.0 | 946.6 | 102717.7 |
+| LZ4 | — | random | 4114.0 | 3466.5 | 86316.4 |
+| Zstd level 1 | — | random | 4106.0 | 1246.4 | 83223.3 |
+| Zstd level 3 | — | random | 4106.0 | 881.9 | 84558.2 |
+| Zstd level 9 | — | random | 4106.0 | 163.9 | 83404.5 |
+<!-- compare_backends:end -->
+
+O laptop não estava ocioso: a medição começou com carga média de 5,5 em
+1 minuto, que caiu abaixo de 2 em poucos minutos e era 1,0 no fim; os
+primeiros arquivos (dickens, mozilla) podem ter valores um pouco menores nos
+dois backends. Em arquivos inteiros, o Rust comprime a 72-103% da velocidade
+do C e descomprime a 69-127%; a descompressão FAST de mozilla e mr é mais
+rápida em Rust. Em páginas de texto de 4 KiB, o Rust descomprime a 102% do C
+e comprime a 74%; páginas incompressíveis continuam mais lentas em Rust.
+
+Para reproduzir: `python3 bench/compare_backends.py run --out r.json --cpu 4
+ARQUIVO...` e `python3 bench/compare_backends.py markdown r.json`; a tabela de
+páginas precisa dos arquivos de desenvolvimento do LZ4 e do Zstd.
+
+### Histórico: contextos reutilizados com texto de 4 KiB (codec C 2.65.14, 18/12/2026)
 
 | Codec | Média em bytes | Compressão em MB/s | Descompressão em MB/s |
 |---|---:|---:|---:|
@@ -258,7 +353,15 @@ balanced/extreme=1); `-D N` ajusta a profundidade
 do encadeamento. Consulte a [documentação técnica](DOCUMENTACAO.pt-BR.md)
 antes de aceitar dados não confiáveis.
 
-`make clean && make SIMD=0` desativa intrinsics e dispatch SIMD do codec.
+Os crates Rust usam só a biblioteca padrão do Rust, e os programas C só a
+biblioteca padrão do C; não há crates nem bibliotecas de terceiros. Instale
+um toolchain C e o `rustc` 1.80 ou mais recente (Arch e Fedora já trazem um
+`rustc` atual; em distribuições com versão antiga, use o toolchain de
+[rust-lang.org](https://www.rust-lang.org/tools/install)). O Cargo não é
+necessário. `make vaptvupt-c test-c` compila e testa a referência C só com um
+compilador C.
+
+`make clean && make SIMD=0` desativa intrinsics e dispatch SIMD do codec C.
 
 As suites Sprint 6 e Sprint 16 mantêm limites de decodificação de 500 MB/s
 e 100 MB/s nos respectivos fixtures, além de conferir comprimentos e bytes
@@ -272,35 +375,36 @@ usada. Não é um build de kernel nem uma aprovação dos limites de stack.
 
 ## Pacote do release
 
-A [release v2.65.14](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.14) oferece dois pacotes Zupt sem criptografia:
-
-- `vaptvupt-codec-2.65.14-source.zupt`: código-fonte da tag Git assinada.
-- `vaptvupt-codec-2.65.14-linux-x86_64.zupt`: CLI escalar estática para Linux x86-64.
+A [release v3.0.0](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v3.0.0) oferece o pacote Zupt de código-fonte sem
+criptografia `vaptvupt-codec-3.0.0-source.zupt`, gerado a partir da tag Git
+assinada, com `SHA256SUMS`, sua assinatura `SHA256SUMS.asc` e a chave da
+release. A 3.0.0 não traz binário pronto; compile a CLI com `make`, ou uma CLI
+estática para Linux com `make static-cli` (veja a licença no
+[DEPLOY.md](DEPLOY.md)). A
+[release v2.65.14](https://git.securityops.com.br/cristiancmoises/vaptvupt-codec/releases/tag/v2.65.14)
+mantém sua CLI C estática para Linux x86-64, e os `.tar.gz` antigos continuam
+intactos.
 
 Valide `SHA256SUMS.asc` com a chave da release, depois de conferir a impressão
-digital da chave por uma fonte confiável, e compare o arquivo baixado com
-sua entrada em `SHA256SUMS`. Esta versão não traz binários para Windows, BSD
-ou ARM. Os arquivos `.tar.gz` de releases anteriores permanecem intactos.
-
-Com Zupt 5.2.9 ou mais recente, inspecione, valide e extraia o pacote assim:
+digital da chave por uma fonte confiável, e compare o arquivo baixado com sua
+entrada em `SHA256SUMS`. Com Zupt 5.2.9 ou mais recente:
 
 ```sh
-zupt list vaptvupt-codec-2.65.14-source.zupt
-zupt test vaptvupt-codec-2.65.14-source.zupt
-zupt extract -o ./vaptvupt-codec-2.65.14 \
-  vaptvupt-codec-2.65.14-source.zupt
+zupt list vaptvupt-codec-3.0.0-source.zupt
+zupt test vaptvupt-codec-3.0.0-source.zupt
+zupt extract -o ./vaptvupt-codec-3.0.0 \
+  vaptvupt-codec-3.0.0-source.zupt
 ```
 
 O comando equivalente para criar o pacote com compressão máxima é:
 
 ```sh
-zupt compress --vv -l 9 vaptvupt-codec-2.65.14-source.zupt \
-  vaptvupt-codec-2.65.14/
+zupt compress --vv -l 9 vaptvupt-codec-3.0.0-source.zupt \
+  vaptvupt-codec-3.0.0/
 ```
 
-O pacote não é criptografado. Confira a entrada em `SHA256SUMS` e a tag Git
-assinada antes de compilar. Este arquivo é um contêiner de archive do Zupt,
-não um único frame bruto criado pela CLI `vaptvupt`.
+Este arquivo é um contêiner de archive do Zupt, não um único frame bruto
+criado pela CLI `vaptvupt`.
 
 ## Segurança e integração
 
